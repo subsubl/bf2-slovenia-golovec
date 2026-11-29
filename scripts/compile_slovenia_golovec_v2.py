@@ -61,9 +61,14 @@ CONTROL_POINTS = [
 
 STATIC_PIVOT_Y = {
     "office_building": 2.25,
+    "constructhouse_01": 6.22,
+    "constructhouse_01_v2": 0.00,
     "lrgfactorybuilding": 23.03,
     "midfactorybuilding": 10.43,
     "lrgstrgbuilding_01": 13.62,
+    "lrgstrgbuilding_02": 4.76,
+    "lrgstrgbuilding_03": 7.58,
+    "lrgstrgbuilding_04": 5.06,
     "ch_house_modern_01": 2.92,
     "ch_house_modern_01_v2": 3.25,
     "ch_house_modern_02": 5.89,
@@ -649,7 +654,7 @@ def main():
                 (1.0 - w_pad[pad_mask]) * hm_adj[pad_mask] + w_pad[pad_mask] * target_h
             )
 
-    # Pre-classify OSM buildings inside V2 1:1 window & grade 8m foundation pads
+    # Pre-classify OSM buildings inside V2 1:1 window with European/modern BF2 statics & grade 8m foundation pads
     def classify_building_with_ndmp(orig_t: str, xn: float, zn: float, idx: int) -> str:
         c = int(np.clip(round((xn + 1024.0) / 2.0), 0, 1024))
         r = int(np.clip(round((zn + 1024.0) / 2.0), 0, 1024))
@@ -657,29 +662,22 @@ def main():
         h_roof = 0.0 if v == 0 else (1.5 + (v / 255.0) * 18.5)
 
         if orig_t == "warehouse_01":
-            return "lrgfactorybuilding" if h_roof >= 12.5 else "midfactorybuilding"
+            ind_pool = ["lrgfactorybuilding", "midfactorybuilding", "lrgstrgbuilding_02", "lrgstrgbuilding_03", "lrgstrgbuilding_04"]
+            return ind_pool[idx % len(ind_pool)]
         if h_roof >= 15.5 or orig_t in ("citybuilding_01", "eu_office_01", "me_apartment_01"):
-            return "office_building" if (idx % 2 == 0) else "ch_house_modern_01_v2"
+            tall_pool = ["office_building", "constructhouse_01", "ch_house_modern_02", "ch_house_modern_03"]
+            return tall_pool[idx % len(tall_pool)]
         if h_roof >= 11.2 or orig_t in ("eu_building01", "eu_building02"):
-            return "ch_house_modern_02" if (idx % 2 == 0) else "ch_house_modern_02_v2"
+            mid_pool = ["ch_house_modern_02", "ch_house_modern_02_v2", "ch_house_modern_03", "constructhouse_01"]
+            return mid_pool[idx % len(mid_pool)]
         if h_roof < 5.2 or orig_t in ("shed_01", "wooden_shed", "barn_01", "barn_02", "farmhouse"):
-            shed_pool = [
-                "storage_shed",
-                "gatehouse",
-                "ch_farm_02",
-                "ch_farm_03",
-                "ch_farm_03_v2",
-                "ch_farm_03_v3",
-                "ch_farm_03_v4",
-            ]
+            shed_pool = ["storage_shed", "gatehouse", "toolshed"]
             return shed_pool[idx % len(shed_pool)]
         house_pool = [
-            "ch_house_05",
-            "ch_house_05_v2",
-            "ch_house_05_v3",
-            "ch_farm_01",
-            "ch_farm_01_v2",
-            "ch_farm_01_v3",
+            "ch_house_modern_01",
+            "ch_house_modern_01_v2",
+            "constructhouse_01_v2",
+            "office_building",
         ]
         return house_pool[idx % len(house_pool)]
 
@@ -832,6 +830,7 @@ def main():
     struct.pack_into("<fff", td_bytes, 0x0010, 8.0, 1.5, 8.0)
     struct.pack_into("<ff", td_bytes, 0x0020, float(hp_m.max()), float(hp_m.min()))
 
+    patch_active_lids = {}
     pos = 782593 + shift
     for _ in range(64):
         px, pz, *_ = struct.unpack_from("<iiffffff", td_bytes, pos)
@@ -855,6 +854,7 @@ def main():
         vbuf[:, :, 20:24] = packed_normals[iz * 128 : iz * 128 + 129, ix * 128 : ix * 128 + 129]
         pos += 16641 * 24
 
+        lids_here = set()
         while True:
             marker = struct.unpack_from("<i", td_bytes, pos)[0]
             pos += 4
@@ -862,10 +862,12 @@ def main():
                 break
             lid, bx, by, bz, brad, c1, c2, b4, c3 = struct.unpack_from("<iffffii4si", td_bytes, pos)
             new_lid = 1 if lid == 6 else lid
+            lids_here.add(new_lid)
             struct.pack_into(
                 "<iffffii4si", td_bytes, pos, new_lid, bx, cy, bz, max(float(brad), rad), c1, c2, b4, c3
             )
             pos += 36 + (c1 + c3 * 12) * 2
+        patch_active_lids[(iz, ix)] = lids_here
 
     assert pos == 44019223 + shift
 
@@ -1089,10 +1091,48 @@ def main():
                 f.write(make_dxt1_dds(lm_4096[r0:r1, c0:c1], flags=0x00021007, mipmaps=True))
             dr0, dr1 = iz * 256, (iz + 1) * 256
             dc0, dc1 = ix * 256, (ix + 1) * 256
+            # Per-patch active-layer normalization: only use detail channels compiled into terraindata.raw
+            # for this patch so no pixel can ever sum to < 255 (prevents black patches on 3-layer tiles).
+            lids = patch_active_lids.get((iz, ix), {0, 1, 2})
+            d1_tile = detail1_2048[dr0:dr1, dc0:dc1].astype(np.float32)  # [R=dirt(2), G=grass(1), B=rock(0)]
+            d2_tile = detail2_2048[dr0:dr1, dc0:dc1].astype(np.float32)  # [R=tarmac(3), G=cobble(4), B=leaf(5)]
+            if 3 not in lids:
+                d1_tile[:, :, 2] += d2_tile[:, :, 0]  # tarmac -> rock06
+                d2_tile[:, :, 0] = 0.0
+            if 4 not in lids:
+                d1_tile[:, :, 2] += d2_tile[:, :, 1]  # cobble -> rock06
+                d2_tile[:, :, 1] = 0.0
+            if 5 not in lids:
+                d1_tile[:, :, 0] += d2_tile[:, :, 2]  # leaf -> dirt03
+                d2_tile[:, :, 2] = 0.0
+            if 0 not in lids:
+                d1_tile[:, :, 1] += d1_tile[:, :, 2]
+                d1_tile[:, :, 2] = 0.0
+            if 2 not in lids:
+                d1_tile[:, :, 1] += d1_tile[:, :, 0]
+                d1_tile[:, :, 0] = 0.0
+            if 1 not in lids:
+                d1_tile[:, :, 0] += d1_tile[:, :, 1]
+                d1_tile[:, :, 1] = 0.0
+
+            tot = d1_tile.sum(axis=-1) + d2_tile.sum(axis=-1)
+            zero_px = tot <= 0.0
+            if zero_px.any():
+                if 1 in lids:
+                    d1_tile[zero_px, 1] = 255.0
+                elif 2 in lids:
+                    d1_tile[zero_px, 0] = 255.0
+                else:
+                    d1_tile[zero_px, 2] = 255.0
+                tot = d1_tile.sum(axis=-1) + d2_tile.sum(axis=-1)
+            scale = 255.0 / np.maximum(tot, 1.0)
+            d1_u8 = np.clip(np.round(d1_tile * scale[:, :, None]), 0, 255).astype(np.uint8)
+            d2_u8 = np.clip(np.round(d2_tile * scale[:, :, None]), 0, 255).astype(np.uint8)
+
             with open(os.path.join(RAW_DIR, "Detailmaps", f"tx{ix:02d}x{iz:02d}_1.dds"), "wb") as f:
-                f.write(make_dxt1_dds(detail1_2048[dr0:dr1, dc0:dc1], flags=0x00081007, mipmaps=False))
+                f.write(make_dxt1_dds(d1_u8, flags=0x00081007, mipmaps=False))
             with open(os.path.join(RAW_DIR, "Detailmaps", f"tx{ix:02d}x{iz:02d}_2.dds"), "wb") as f:
-                f.write(make_dxt1_dds(detail2_2048[dr0:dr1, dc0:dc1], flags=0x00081007, mipmaps=False))
+                f.write(make_dxt1_dds(d2_u8, flags=0x00081007, mipmaps=False))
             with open(os.path.join(RAW_DIR, "LowDetailmaps", f"tx{ix:02d}x{iz:02d}.dds"), "wb") as f:
                 f.write(make_dxt1_dds(lowdetail_2048[dr0:dr1, dc0:dc1], flags=0x000A1007, mipmaps=True))
         print(f"  Generated Colormaps, Lightmaps, Detailmaps & LowDetailmaps row iz={iz}/7")
