@@ -1,0 +1,12 @@
+<map>
+	<name> Slovenia Golovec V2 (1:1 2km) </name>
+	<briefing> True 1:1 scale 2km x 2km battlefield along the Ljubljanica river in SE Ljubljana (Fuzine Castle, Vevce, Zadvor, lower Golovec). Real GURS 2m LiDAR and true-width OpenStreetMap roads. </briefing>
+	<music> common/sound/menu/music/load_MEC_music.ogg </music>
+	<modes>
+		<mode type="gpm_cq">
+			<maptype players="16" type="headon">Head-On Conquest along the Ljubljanica</maptype>
+			<maptype players="32" type="headon">Head-On Conquest along the Ljubljanica</maptype>
+			<maptype players="64" type="headon">Head-On Conquest along the Ljubljanica</maptype>
+		</mode>
+	</modes>
+</map>
