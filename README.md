@@ -78,12 +78,18 @@ Designed for **maximum immersion and authentic physics** while remaining **100% 
 ## 📂 Repository Structure
 
 ```text
-├── levels/slovenia_golovec/        # Ready-to-play level archives
-│   ├── client.zip                  # Terrain mesh, textures, minimap, lightmaps, shaders
-│   ├── server.zip                  # Heightmaps, physics materials, statics, overgrowth, CPs
-│   └── Info/                       # Menu thumbnails, loadscreen art, level description
+├── levels/
+│   ├── slovenia_golovec/           # V1: 4 km (1:2 scale) full-ridge level
+│   │   ├── client.zip
+│   │   ├── server.zip
+│   │   └── Info/
+│   └── slovenia_golovec_v2/        # V2: 2 km (true 1:1 scale) river-centred level
+│       ├── client.zip              # PR-style GIS colormap, 64x2 6-layer detailmaps, minimap
+│       ├── server.zip              # Native 2 m LiDAR DEM, 1:1 roads & 3 bridges, 6 CPs
+│       └── Info/
 ├── scripts/
-│   └── compile_slovenia_golovec.py # Master automated compilation pipeline
+│   ├── compile_slovenia_golovec.py    # V1 automated compilation pipeline
+│   └── compile_slovenia_golovec_v2.py # V2 (1:1 scale) compilation pipeline
 ├── docs/
 │   ├── PROJECT_REALITY_MAPPING_GUIDE.md  # PR mapping standards & reference specs
 │   └── project_reality/                  # PR official documentation pages
@@ -97,27 +103,31 @@ Designed for **maximum immersion and authentic physics** while remaining **100% 
 ## 🚀 Installation & Play
 
 1. **Locate your Battlefield 2 Levels Directory:**
+   - **Local Install:** `/media/ator/Tera/Bf2/Battlefield 2/mods/bf2/Levels/`
    - **Linux / Wine:** `~/.wine/drive_c/Program Files (x86)/EA Games/Battlefield 2/mods/bf2/Levels/`
    - **Windows:** `C:\Program Files (x86)\EA Games\Battlefield 2\mods\bf2\Levels\`
 
-2. **Copy the Level Folder:**
+2. **Copy the Level Folder(s):**
    ```bash
-   mkdir -p "/path/to/Battlefield 2/mods/bf2/Levels/slovenia_golovec"
-   cp -r levels/slovenia_golovec/{client.zip,server.zip,Info} "/path/to/Battlefield 2/mods/bf2/Levels/slovenia_golovec/"
+   BF2_LEVELS="/media/ator/Tera/Bf2/Battlefield 2/mods/bf2/Levels"
+   mkdir -p "$BF2_LEVELS/slovenia_golovec_v2" "$BF2_LEVELS/slovenia_golovec"
+   cp -r levels/slovenia_golovec_v2/{client.zip,server.zip,Info} "$BF2_LEVELS/slovenia_golovec_v2/"
+   cp -r levels/slovenia_golovec/{client.zip,server.zip,Info} "$BF2_LEVELS/slovenia_golovec/"
    ```
 
 3. **Clear the Shader Cache (Recommended after updates):**
    - Delete all files inside `Documents/Battlefield 2/mods/bf2/cache/`.
 
 4. **Launch the Game:**
-   - Select **Multiplayer** (Create Local) or **Singleplayer**, choose **Slovenia Golovec (4km)**, and deploy!
+   - Select **Multiplayer** (Create Local) or **Singleplayer**, choose **Slovenia Golovec V2 (1:1 2km)** (or **Slovenia Golovec (4km)**), and deploy!
 
 ---
 
 ## 🛠️ Automated Compilation & Testing
 
-To recompile the map from source geodata:
+To recompile the maps from source geodata (automatically builds and installs into `/media/ator/Tera/Bf2/Battlefield 2/mods/bf2/Levels/`):
 ```bash
+python3 scripts/compile_slovenia_golovec_v2.py
 python3 scripts/compile_slovenia_golovec.py
 ```
 
