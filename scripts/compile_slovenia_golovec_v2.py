@@ -904,31 +904,17 @@ def main():
         f.write(td_bytes)
     print(f"Wrote terraindata.raw ({len(td_bytes)} bytes)")
 
-    print("=== 4. Generating 1:1 Colormaps, Road Markings, Detailmaps, PR Lightmaps & Minimap ===")
+    print("=== 4. Generating PR-Style Procedural GIS Colormaps & Full 6-Layer Detailmaps ===")
     cm_full = np.flipud(np.array(Image.open(os.path.join(WORKSPACE_DIR, "ColorMap_preview.png")).convert("RGB")))
-    # ColorMap_preview.png is 4096x4096 (1 m/px) South-up.
-    # Crop the 2048x2048 (2 km x 2 km) window and upsample cleanly to 4096x4096 (0.5 m/px).
     cm_c0 = 2048 + int(round(V2_DX0 - 1024.0))
     cm_r0 = 2048 + int(round(V2_DZ0 - 1024.0))
     cm_crop = cm_full[cm_r0 : cm_r0 + 2048, cm_c0 : cm_c0 + 2048]
-    cm_south_up = np.array(
+    cm_ortho_su = np.array(
         Image.fromarray(cm_crop).resize((4096, 4096), Image.Resampling.BICUBIC),
         dtype=np.uint8,
     )
 
-    riv_4096 = np.kron(river_mask_2048, np.ones((2, 2), dtype=bool))
-    pv = (road_mask_4096 == 2) & ~riv_4096
-    tk = (road_mask_4096 == 1) & ~riv_4096
-    a_pv = np.clip(gaussian_filter(pv.astype(np.float32), 0.7) * 1.6, 0, 0.96)[:, :, None]
-    a_tk = np.clip(gaussian_filter(tk.astype(np.float32), 0.7) * 1.5, 0, 0.75)[:, :, None]
-    cmf = cm_south_up.astype(np.float32)
-    cmf = cmf * (1 - a_tk) + np.array([166, 140, 98], dtype=np.float32) * a_tk
-    cmf = cmf * (1 - a_pv) + np.array([72, 72, 77], dtype=np.float32) * a_pv
-    sel_c = ((markings_4096 == 1) & pv)[:, :, None]
-    cmf = np.where(sel_c, np.array([228, 222, 165], dtype=np.float32), cmf)
-    cm_south_up = np.clip(cmf, 0, 255).astype(np.uint8)
-
-    # 2048x2048 GIS Detailmap weights (R=dirt/track/sand, G=grass/meadow, B=rock/asphalt)
+    # Upsample GIS masks to 2048x2048 (1 m/px) & 4096x4096 (0.5 m/px)
     ny_2048 = (
         np.array(
             Image.fromarray((ny[:1024, :1024] * 255.0).astype(np.uint8)).resize(
@@ -944,25 +930,118 @@ def main():
         ),
         dtype=np.float32,
     )
+    ndmp_2048 = np.array(
+        Image.fromarray(ndmp_1025[:1024, :1024]).resize((2048, 2048), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
     dist_out_2048 = distance_transform_edt(~river_mask_2048)
 
-    w_rock = np.clip((0.92 - ny_2048) / 0.14, 0.0, 1.0)
+    # Multi-scale procedural ground variation (zero blurry 1 m/px roofs or tree shadows)
+    rng = np.random.default_rng(42)
+    n_macro = np.array(
+        Image.fromarray(rng.integers(0, 256, (128, 128), dtype=np.uint8)).resize((4096, 4096), Image.Resampling.BICUBIC),
+        dtype=np.float32,
+    ) / 255.0 - 0.5
+    n_mid = np.array(
+        Image.fromarray(rng.integers(0, 256, (512, 512), dtype=np.uint8)).resize((4096, 4096), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    ) / 255.0 - 0.5
+    n_fine = rng.uniform(-0.5, 0.5, (4096, 4096)).astype(np.float32)
+    noise_4k = (0.50 * n_macro + 0.35 * n_mid + 0.15 * n_fine)[:, :, None]
+
+    # Extract macro-scale regional hue from heavily blurred orthophoto (wipes roofs/shadows, keeps real field hues)
+    cm_macro_2048 = gaussian_filter(cm_crop.astype(np.float32), sigma=(14.0, 14.0, 0.0))
+    cm_macro_4k = np.array(
+        Image.fromarray(np.clip(cm_macro_2048, 0, 255).astype(np.uint8)).resize((4096, 4096), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
+
+    # Full 6-Layer Detail Weights at 2048x2048 (1 m/px):
+    # Layer 1 (tx*_1.dds): R = detail_dirt03, G = detail_grass05_light, B = detail_rock06
+    # Layer 2 (tx*_2.dds): R = detail_tarmac01, G = detail_cobble6, B = detail_leaf
+    riv_2048 = river_mask_2048
+    paved_2048 = (road_mask_2048 == 2) & ~riv_2048
+    track_2048 = (road_mask_2048 == 1) & ~riv_2048
+
+    # Courtyard / industrial cobble zones (Grad Fuzine & Vevce Paper Mill)
+    yy2, xx2 = np.mgrid[0:2048, 0:2048]
+    wx2 = xx2.astype(np.float32) - 1024.0
+    wz2 = yy2.astype(np.float32) - 1024.0
+    cobble_zone = (
+        (((wx2 - (-249.0)) ** 2 + (wz2 - 608.0) ** 2) <= 28.0**2)
+        | (((wx2 - 110.0) ** 2 + (wz2 - 490.0) ** 2) <= 55.0**2)
+    ) & ~riv_2048 & ~paved_2048
+
+    # 1) Hard masks take priority: paved tarmac -> cobble -> dirt tracks/banks -> rock slopes -> forest leaf -> grass
+    w_tarmac = paved_2048.astype(np.float32)
+    w_cobble = np.where(cobble_zone, 0.85, 0.0).astype(np.float32)
+
     w_dirt = np.zeros((2048, 2048), dtype=np.float32)
-    paved_2048 = (road_mask_2048 == 2) & ~river_mask_2048
-    track_2048 = (road_mask_2048 == 1) & ~river_mask_2048
-    w_dirt[track_2048] = 0.80
-    w_dirt[dist_out_2048 <= 3.0] = np.maximum(w_dirt[dist_out_2048 <= 3.0], 0.85)
+    w_dirt[track_2048] = 0.85
+    w_dirt[dist_out_2048 <= 3.5] = np.maximum(w_dirt[dist_out_2048 <= 3.5], 0.88)
     w_dirt[hp_2048 <= SEA_WATER_LEVEL] = 0.95
-    w_rock[meadow_mask_2048] *= 0.25
-    w_rock[paved_2048] = 1.0
     w_dirt[paved_2048] = 0.0
 
-    rem = np.clip(1.0 - w_dirt, 0.0, 1.0)
-    b_ch = np.clip(np.round(rem * w_rock * 255.0), 0, 255).astype(np.uint8)
-    r_ch = np.clip(np.round(w_dirt * 255.0), 0, 255).astype(np.uint8)
-    g_ch = (255 - r_ch.astype(np.int32) - b_ch.astype(np.int32)).clip(0, 255).astype(np.uint8)
-    detail_2048 = np.stack([r_ch, g_ch, b_ch], axis=-1)
-    lowdetail_2048 = np.stack([255 - b_ch, np.zeros_like(b_ch), b_ch], axis=-1)
+    w_rock = np.clip((0.92 - ny_2048) / 0.14, 0.0, 1.0)
+    w_rock[meadow_mask_2048] *= 0.20
+    w_rock[paved_2048 | track_2048 | cobble_zone] = 0.0
+
+    # Forest leaf litter under nDMP canopy (Zones 2 & 3, >= 4.5 m)
+    w_leaf = np.clip((ndmp_2048 - 35.0) / 70.0, 0.0, 0.90)
+    w_leaf[meadow_mask_2048 | paved_2048 | track_2048 | cobble_zone | riv_2048] = 0.0
+
+    # Normalize 6 weights to sum == 1.0 (255)
+    raw_layers = np.stack([w_tarmac, w_cobble, w_dirt, w_rock, w_leaf], axis=-1)
+    # Priority-aware budget: tarmac + cobble + dirt claim first, then rock + leaf, remainder = grass
+    p1 = np.clip(w_tarmac + w_cobble + w_dirt, 0.0, 1.0)
+    rem1 = 1.0 - p1
+    p2_sum = w_rock + w_leaf
+    scale2 = np.where(p2_sum > rem1, rem1 / np.maximum(p2_sum, 1e-6), 1.0)
+    w_rock *= scale2
+    w_leaf *= scale2
+    w_grass = np.clip(1.0 - (w_tarmac + w_cobble + w_dirt + w_rock + w_leaf), 0.0, 1.0)
+
+    # Convert to uint8 and enforce exact sum == 255 across all 6 channels
+    r2 = np.round(w_tarmac * 255.0).astype(np.int32)
+    g2 = np.round(w_cobble * 255.0).astype(np.int32)
+    b2 = np.round(w_leaf * 255.0).astype(np.int32)
+    r1 = np.round(w_dirt * 255.0).astype(np.int32)
+    b1 = np.round(w_rock * 255.0).astype(np.int32)
+    g1 = (255 - (r2 + g2 + b2 + r1 + b1)).clip(0, 255)
+
+    detail1_2048 = np.stack([r1, g1, b1], axis=-1).astype(np.uint8)
+    detail2_2048 = np.stack([r2, g2, b2], axis=-1).astype(np.uint8)
+    lowdetail_2048 = np.stack([255 - b1.astype(np.uint8), np.zeros((2048, 2048), dtype=np.uint8), b1.astype(np.uint8)], axis=-1)
+
+    # Synthesize crisp 4096x4096 PR-Style GIS Colormap from the 6 normalized ground weights
+    def up4k(arr2k):
+        return np.array(
+            Image.fromarray((np.clip(arr2k, 0.0, 1.0) * 255.0).astype(np.uint8)).resize((4096, 4096), Image.Resampling.BILINEAR),
+            dtype=np.float32,
+        )[:, :, None] / 255.0
+
+    w_g4, w_d4, w_r4, w_l4, w_c4 = up4k(w_grass), up4k(w_dirt), up4k(w_rock), up4k(w_leaf), up4k(w_cobble)
+    # Meadow grass blends 60% clean Slovenian green + 40% macro field hue so fields keep authentic variation without roof/shadow artifacts
+    grass_col = 0.60 * np.array([86.0, 108.0, 62.0]) + 0.40 * cm_macro_4k
+    dirt_col = np.array([124.0, 108.0, 82.0])
+    rock_col = np.array([116.0, 113.0, 105.0])
+    leaf_col = np.array([62.0, 68.0, 44.0])
+    cobble_col = np.array([114.0, 113.0, 109.0])
+
+    cmf = w_g4 * grass_col + w_d4 * dirt_col + w_r4 * rock_col + w_l4 * leaf_col + w_c4 * cobble_col
+    cmf = cmf * (1.0 + 0.22 * noise_4k)
+
+    # Paint crisp 4096px OSM roads & lane markings cleanly on top
+    riv_4096 = np.kron(river_mask_2048, np.ones((2, 2), dtype=bool))
+    pv = (road_mask_4096 == 2) & ~riv_4096
+    tk = (road_mask_4096 == 1) & ~riv_4096
+    a_pv = np.clip(gaussian_filter(pv.astype(np.float32), 0.7) * 1.6, 0, 0.98)[:, :, None]
+    a_tk = np.clip(gaussian_filter(tk.astype(np.float32), 0.7) * 1.5, 0, 0.80)[:, :, None]
+    cmf = cmf * (1 - a_tk) + (np.array([144.0, 122.0, 88.0]) * (1.0 + 0.16 * noise_4k)) * a_tk
+    cmf = cmf * (1 - a_pv) + (np.array([66.0, 67.0, 72.0]) * (1.0 + 0.10 * noise_4k)) * a_pv
+    sel_c = ((markings_4096 == 1) & pv)[:, :, None]
+    cmf = np.where(sel_c, np.array([224.0, 218.0, 162.0]), cmf)
+    cm_south_up = np.clip(cmf, 0, 255).astype(np.uint8)
 
     # PR Lightmaps + Contact Shadows
     hp_flat = np.maximum(hp_m, SEA_WATER_LEVEL)
@@ -1011,11 +1090,9 @@ def main():
             dr0, dr1 = iz * 256, (iz + 1) * 256
             dc0, dc1 = ix * 256, (ix + 1) * 256
             with open(os.path.join(RAW_DIR, "Detailmaps", f"tx{ix:02d}x{iz:02d}_1.dds"), "wb") as f:
-                f.write(make_dxt1_dds(detail_2048[dr0:dr1, dc0:dc1], flags=0x00081007, mipmaps=False))
-            p2_path = os.path.join(RAW_DIR, "Detailmaps", f"tx{ix:02d}x{iz:02d}_2.dds")
-            if os.path.exists(p2_path):
-                with open(p2_path, "wb") as f:
-                    f.write(zero_dm_dds)
+                f.write(make_dxt1_dds(detail1_2048[dr0:dr1, dc0:dc1], flags=0x00081007, mipmaps=False))
+            with open(os.path.join(RAW_DIR, "Detailmaps", f"tx{ix:02d}x{iz:02d}_2.dds"), "wb") as f:
+                f.write(make_dxt1_dds(detail2_2048[dr0:dr1, dc0:dc1], flags=0x00081007, mipmaps=False))
             with open(os.path.join(RAW_DIR, "LowDetailmaps", f"tx{ix:02d}x{iz:02d}.dds"), "wb") as f:
                 f.write(make_dxt1_dds(lowdetail_2048[dr0:dr1, dc0:dc1], flags=0x000A1007, mipmaps=True))
         print(f"  Generated Colormaps, Lightmaps, Detailmaps & LowDetailmaps row iz={iz}/7")
@@ -1037,10 +1114,12 @@ def main():
     with open(os.path.join(RAW_DIR, "SimpleShadowmapio.raw"), "wb") as f:
         f.write(ss_u8.tobytes() + (b"\xff" * 28))
 
-    # Tactical Minimap (1024x1024 North-up) + Info/ thumbnails
-    cm_1024_nu = np.flipud(cm_1024_su).astype(np.float32)
+    # Tactical Minimap (1024x1024 North-up) + Info/ thumbnails using real orthophoto for landmark clarity
+    cm_ortho_1024_nu = np.flipud(
+        np.array(Image.fromarray(cm_ortho_su).resize((1024, 1024), Image.Resampling.BILINEAR), dtype=np.float32)
+    )
     shade_nu = np.flipud(0.76 + 0.36 * ndotl[:1024, :1024]).astype(np.float32)[:, :, None]
-    mm_rgb = np.clip(cm_1024_nu * shade_nu, 0, 255).astype(np.uint8)
+    mm_rgb = np.clip(cm_ortho_1024_nu * shade_nu, 0, 255).astype(np.uint8)
     river_1024_nu = np.flipud(river_mask_1025[:1024, :1024])
     road_1024_nu = np.flipud(road_1025[:1024, :1024])
     mm_rgb[road_1024_nu == 1] = (0.50 * mm_rgb[road_1024_nu == 1] + 0.50 * np.array([185, 172, 145])).astype(np.uint8)
@@ -1500,7 +1579,16 @@ def main():
     for archive_name in ["client.zip", "server.zip"]:
         zip_path = os.path.join(LEVEL_DIR, archive_name)
         with zipfile.ZipFile(zip_path, "r") as zf_in:
-            names = zf_in.namelist()
+            names = list(zf_in.namelist())
+        if archive_name == "client.zip":
+            existing_lower = {n.lower() for n in names}
+            for iz in range(8):
+                for ix in range(8):
+                    for suf in ("_1.dds", "_2.dds"):
+                        dname = f"Detailmaps/tx{ix:02d}x{iz:02d}{suf}"
+                        if dname.lower() not in existing_lower:
+                            names.append(dname)
+                            existing_lower.add(dname.lower())
         tmp_zip = zip_path + ".tmp"
         with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf_out:
             for name in names:
