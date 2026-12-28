@@ -1,6 +1,6 @@
 # Battlefield 2 — Slovenia Golovec (`slovenia_golovec`)
 
-[![Build & Verification Status](https://img.shields.io/badge/pytest-225%20passed-brightgreen.svg)](tests/)
+[![Build & Verification Status](https://img.shields.io/badge/pytest-236%20passed-brightgreen.svg)](tests/)
 [![Battlefield 2](https://img.shields.io/badge/Engine-Refractor%202-blue.svg)](https://en.wikipedia.org/wiki/Refractor_2)
 [![License](https://img.shields.io/badge/License-MIT%20%2F%20CC--BY-orange.svg)](#license)
 [![GitHub Repo](https://img.shields.io/badge/GitHub-subsubl%2Fbf2--slovenia--golovec-lightgrey.svg)](https://github.com/subsubl/bf2-slovenia-golovec)
@@ -164,7 +164,10 @@ Two historical **May 7–9, 1945** conversions built for **Forgotten Hope 2 (`fh
 - **Infantry-First May 1945 Force Mix:**
   - **Team 1 — Yugoslav Partisans / JA (NOVJ):** `RE` kits (Mosin-Nagant M91/30, PPSh-41 drum, DP-28, M38 + satchels, PPS-43 + captured Panzerfaust, NCO) + `m3a1_stuart` (1 light tank), `universalcarrier_bren`, `ba_64m`, `willysmb_us`, `studebaker_us6`, `maxim_mg_sandbag`, `zis3_static`, `3inchmortar`, and `sturmboot39` river boats.
   - **Team 2 — Axis Ljubljana Rearguard (Wehrmacht / SS-Police):** `GW` kits (Kar98k, MP40, MG42, Tellermine 43, Panzerfaust 60m, NCO) + `hetzer_1945` (1 light tank destroyer), `sdkfz251_d`, `kubelwagen`, `bmw_r75`, `opelblitz_flak38`, `mg42_lafette`, `mg42_bipod`, `pak40_static`, `flakvierling38`, `81mm_mortar_m1` battery at Grad Fužine, and `sturmboot39` river boats.
+- **FH2 `mapdata.py` Push Logic & Kit Limits:** Sequential sector-lock Push chain on `slovenia_golovec_ww2` (`Golovec HQ → Zadvor Žica Line → Zadvor Bridge → Papirnica Vevče / Grad Fužine → Axis HQ`, `attacker=1`), `ticketLoss`, `NCOrifleData`, and balanced Conquest kit limits on `slovenia_golovec_ww2_day`.
+- **WWII Weapon Pickup Crates (10 verified FH2 kits):** Partisan/Allied-aid (`BW_PickUpSupportBrenMK2`, `BW_PickUpAssaultStenMK2`, `BW_PickUpAntitankPiat`, `RE_PickUpAssaultPPSh41`, `RE_PickUpSniper`) vs Axis (`GW_PickUpAssaultStG44`, `GW_PickUpAssaultG43`, `GE_PickUpMG42Lafette`, `GW_PickUpPanzerfaust60m`, `GW_PickUpSniperK98Late`).
 - **Custom Flags & Localization:** Per-level Partisan tricolor w/ gold-outlined red star vs clean Wehrmacht Balkenkreuz banner (no swastika), UTF-16LE BOM `.utxt` files with historical May 1945 Slovenian/English names: *Golovec Ridge (Štab NOVJ)*, *Zadvor Žica Bunker Line*, *Zadvor Bridge*, *Papirnica Vevče Strongpoint*, *Grad Fužine (Axis Command & Mortar Battery)*, *Fužine North Bank*.
+- **Automated Verification (`tests/test_v2_navmesh_and_ww2.py`):** Verifies binary navmesh headers, `mapdata.py` AST & push targets, pickup crate loaders, dry grounded coordinates, valid XML `.desc`, custom DDS flags, and live FH2 archive template checks.
 - **Gamemodes:** `gpm_cq`, `gpm_coop`, and `sp1` (16 / 32 / 64 players) with compiled unified 1-island binary bot navmeshes.
 
 ### Launching the WWII Maps

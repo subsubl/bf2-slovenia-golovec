@@ -24,6 +24,7 @@ import shutil
 import struct
 import sys
 import zipfile
+from xml.sax.saxutils import escape as xml_escape
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -481,6 +482,24 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
         assert soldier.lower() in templates, f"Missing soldier: {soldier}"
         assert inc.lower() in incs, f"Missing .inc: {inc}"
 
+    pickup_kits = [
+        # Partisan Allied-aid / Soviet pickup crates (Team 1)
+        ("BW_PickUpSupportBrenMK2", "kits/spawnable/bw_pickupsupportbrenmk2.inc"),
+        ("BW_PickUpAssaultStenMK2", "kits/spawnable/bw_pickupassaultstenmk2.inc"),
+        ("BW_PickUpAntitankPiat",   "kits/spawnable/bw_pickupantitankpiat.inc"),
+        ("RE_PickUpAssaultPPSh41",  "kits/spawnable/re_pickupassaultppsh41.inc"),
+        ("RE_PickUpSniper",         "kits/spawnable/re_pickupsniper.inc"),
+        # Axis Rearguard pickup crates (Team 2)
+        ("GW_PickUpAssaultStG44",   "kits/spawnable/gw_pickupassaultstg44.inc"),
+        ("GW_PickUpAssaultG43",     "kits/spawnable/gw_pickupassaultg43.inc"),
+        ("GE_PickUpMG42Lafette",    "kits/spawnable/ge_pickupmg42lafette.inc"),
+        ("GW_PickUpPanzerfaust60m", "kits/spawnable/gw_pickuppanzerfaust60m.inc"),
+        ("GW_PickUpSniperK98Late",  "kits/spawnable/gw_pickupsniperk98late.inc"),
+    ]
+    for p_tpl, p_inc in pickup_kits:
+        assert p_tpl.lower() in templates, f"Missing pickup kit: {p_tpl}"
+        assert p_inc.lower() in incs, f"Missing pickup .inc: {p_inc}"
+
     # Starting CP ownership: Breakthrough = Axis holds 5/6; Daylight Conquest = 1 each + 4 neutral
     cps = [
         (1, f"CP_64_{level_id}_partisan_hq",   "Golovec Ridge (Stab NOVJ)",                     -150.0, -680.0, 1),
@@ -504,7 +523,8 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     ).encode("latin1")
 
     tmp_lines = ["rem $fh2_donotread", "rem *** KIT LOADERS ***"]
-    for _, _, _, inc in sorted(team1_kits + team2_kits, key=lambda x: x[3]):
+    all_incs = sorted(set([x[3] for x in team1_kits + team2_kits] + [x[1] for x in pickup_kits]))
+    for inc in all_incs:
         tmp_lines.append(f"run ../../objects/{inc}")
     tmp_lines += [
         "",
@@ -707,6 +727,18 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     add_spawner("WW2_Boat_Grad",        5, "sturmboot39", "sturmboot39", -240.0, 586.0, 90.0, water=True)
     add_spawner("WW2_Boat_Zadvor",      3, "sturmboot39", "sturmboot39",  370.0, -76.0, 12.0, water=True)
 
+    # WWII Weapon Pickup Crates at bunkers & key strongpoints
+    add_spawner("WW2_Pickup_HQ_SMG",       1, "BW_PickUpAssaultStenMK2", "GW_PickUpAssaultG43",     -146.0, -674.0, 0.0)
+    add_spawner("WW2_Pickup_HQ_MG",        1, "BW_PickUpSupportBrenMK2", "GE_PickUpMG42Lafette",    -156.0, -674.0, 0.0)
+    add_spawner("WW2_Pickup_Zadvor_MG",    2, "BW_PickUpSupportBrenMK2", "GE_PickUpMG42Lafette",     354.0, -526.0, 0.0)
+    add_spawner("WW2_Pickup_Zadvor_AT",    2, "BW_PickUpAntitankPiat",   "GW_PickUpPanzerfaust60m",  364.0, -526.0, 0.0)
+    add_spawner("WW2_Pickup_Bridge_CQB",   3, "RE_PickUpAssaultPPSh41",  "GW_PickUpPanzerfaust60m",  334.0, -138.0, 0.0)
+    add_spawner("WW2_Pickup_Vevce_Sniper", 4, "RE_PickUpSniper",         "GW_PickUpSniperK98Late",   106.0,  444.0, 0.0)
+    add_spawner("WW2_Pickup_Vevce_CQB",    4, "BW_PickUpAssaultStenMK2", "GW_PickUpAssaultStG44",    114.0,  436.0, 0.0)
+    add_spawner("WW2_Pickup_Grad_CQB",     5, "RE_PickUpAssaultPPSh41",  "GW_PickUpAssaultStG44",   -184.0,  549.0, 0.0)
+    add_spawner("WW2_Pickup_Grad_Sniper",  5, "RE_PickUpSniper",         "GW_PickUpSniperK98Late",  -194.0,  541.0, 0.0)
+    add_spawner("WW2_Pickup_AxisHQ_AT",    6, "BW_PickUpAntitankPiat",   "GW_PickUpPanzerfaust60m", -116.0,  806.0, 0.0)
+
     # Control Points
     for cp_id, cp_key, label, wx, wz, team in cps:
         wy = sample_h(wx, wz)
@@ -854,8 +886,8 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     # Info/*.desc, loadmap.png, menumaps, and UTF-16LE localization
     mode_label = "Breakthrough" if is_breakthrough else "Conquest"
     desc_xml = f"""<map>
-	<name> {variant['display_name']} </name>
-	<briefing locid="LOADINGSCREEN_MAPDESCRIPTION_{level_id}">{variant['briefing']}</briefing>
+	<name> {xml_escape(variant['display_name'])} </name>
+	<briefing locid="LOADINGSCREEN_MAPDESCRIPTION_{level_id}">{xml_escape(variant['briefing'])}</briefing>
 	<music> common/sound/menu/music/a_snipers_war.ogg </music>
 	<modes>
 		<mode type="gpm_cq">
@@ -894,12 +926,147 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
 
     write_utxt_localization(level_id, variant["display_name"], variant["briefing"], cps)
 
+    # Generate FH2 mapdata.py (sequential Push chain for Breakthrough, balanced Conquest for Daylight)
+    mapdata_path = os.path.join(out_dir, "mapdata.py")
+    cp_hq = f"CP_64_{level_id}_partisan_hq"
+    cp_zad = f"CP_64_{level_id}_zadvor"
+    cp_br = f"CP_64_{level_id}_zadvor_bridge"
+    cp_vev = f"CP_64_{level_id}_vevce_mill"
+    cp_grad = f"CP_64_{level_id}_grad_fuzine"
+    cp_ax = f"CP_64_{level_id}_axis_hq"
+
+    if is_breakthrough:
+        mapdata_src = f'''# -*- coding: utf-8 -*-
+# pylint: disable=C0103,C0111,F0401
+from game.plugins import (
+    plugin,
+    limitKit,
+    ticketLoss,
+    NCOrifleData,
+    push,
+    teamSPs,
+    disableSPs,
+)
+
+kitlimits = [
+    plugin(limitKit, team=1, slot=3, kit="RE_LMG_Limited", limit=0.15),
+    plugin(limitKit, team=1, slot=5, kit="RE_AntitankAssault_faustnik_Limited", limit=0.20),
+    plugin(limitKit, team=2, slot=1, kit="GW_SMGAssault_Limited", limit=0.15),
+    plugin(limitKit, team=2, slot=3, kit="GW_LMG_MG42_Limited", limit=0.12),
+    plugin(limitKit, team=2, slot=5, kit="GW_AntitankAssault60m_Limited", limit=0.20),
+]
+
+tickets_push = [plugin(ticketLoss, ticketLoss1=20, ticketLoss2=9999)]
+
+push_chain = [
+    plugin(
+        push,
+        source="{cp_hq}",
+        target="{cp_zad}",
+        attacker=1,
+    ),
+    plugin(
+        push,
+        source="{cp_zad}",
+        target="{cp_br}",
+        attacker=1,
+    ),
+    plugin(
+        push,
+        source="{cp_br}",
+        target="{cp_vev}, {cp_grad}",
+        attacker=1,
+    ),
+    plugin(
+        push,
+        source="{cp_vev}, {cp_grad}",
+        target="{cp_ax}",
+        attacker=1,
+    ),
+]
+
+spawns = [plugin(teamSPs)]
+disable_AI = [plugin(disableSPs)]
+
+rifleNCO = [
+    plugin(
+        NCOrifleData,
+        kits=("RE_NCO", "GW_NCO"),
+        soldiers=("re_nco_soldier_telogrieka", "gcwhcamo_nco"),
+    ),
+]
+
+gpm_cq = {{
+    16: tickets_push + kitlimits + rifleNCO + push_chain + spawns,
+    32: tickets_push + kitlimits + rifleNCO + push_chain + spawns,
+    64: tickets_push + kitlimits + rifleNCO + push_chain + spawns,
+}}
+
+gpm_coop = {{
+    16: tickets_push + rifleNCO + push_chain + spawns + disable_AI,
+    32: tickets_push + rifleNCO + push_chain + spawns + disable_AI,
+    64: tickets_push + rifleNCO + push_chain + spawns + disable_AI,
+}}
+
+sp1 = gpm_coop
+sp2 = gpm_coop
+sp3 = gpm_coop
+'''
+    else:
+        mapdata_src = '''# -*- coding: utf-8 -*-
+# pylint: disable=C0103,C0111,F0401
+from game.plugins import (
+    plugin,
+    limitKit,
+    ticketLoss,
+    NCOrifleData,
+)
+
+kitlimits = [
+    plugin(limitKit, team=1, slot=3, kit="RE_LMG_Limited", limit=0.15),
+    plugin(limitKit, team=1, slot=5, kit="RE_AntitankAssault_faustnik_Limited", limit=0.20),
+    plugin(limitKit, team=2, slot=1, kit="GW_SMGAssault_Limited", limit=0.15),
+    plugin(limitKit, team=2, slot=3, kit="GW_LMG_MG42_Limited", limit=0.12),
+    plugin(limitKit, team=2, slot=5, kit="GW_AntitankAssault60m_Limited", limit=0.20),
+]
+
+tickets_cq = [plugin(ticketLoss, ticketLoss1=20, ticketLoss2=20)]
+
+rifleNCO = [
+    plugin(
+        NCOrifleData,
+        kits=("RE_NCO", "GW_NCO"),
+        soldiers=("re_nco_soldier_telogrieka", "gcwhcamo_nco"),
+    ),
+]
+
+gpm_cq = {
+    16: tickets_cq + kitlimits + rifleNCO,
+    32: tickets_cq + kitlimits + rifleNCO,
+    64: tickets_cq + kitlimits + rifleNCO,
+}
+
+gpm_coop = {
+    16: tickets_cq + rifleNCO,
+    32: tickets_cq + rifleNCO,
+    64: tickets_cq + rifleNCO,
+}
+
+sp1 = gpm_coop
+sp2 = gpm_coop
+sp3 = gpm_coop
+'''
+    with open(mapdata_path, "w") as f:
+        f.write(mapdata_src)
+    print(f"   Wrote FH2 mapdata.py: {mapdata_path}")
+
     # Deploy into FH2 levels folder
     os.makedirs(os.path.join(deploy_dir, "info"), exist_ok=True)
     shutil.copy2(out_srv, os.path.join(deploy_dir, "server.zip"))
     shutil.copy2(out_cli, os.path.join(deploy_dir, "client.zip"))
     shutil.copy2(custom_cli, os.path.join(deploy_dir, "custom_client.zip"))
     shutil.copy2(custom_menu, os.path.join(deploy_dir, "custom_menu_client.zip"))
+    shutil.copy2(mapdata_path, os.path.join(deploy_dir, "mapdata.py"))
     for fn in os.listdir(info_dir):
         shutil.copy2(os.path.join(info_dir, fn), os.path.join(deploy_dir, "info", fn))
     print(f"   Deployed -> {deploy_dir}")
