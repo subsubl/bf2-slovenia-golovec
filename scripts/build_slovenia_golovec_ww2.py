@@ -42,6 +42,7 @@ SEA_WATER_LEVEL = 269.50
 
 sys.path.insert(0, os.path.join(WORKSPACE, "scripts"))
 from compile_slovenia_golovec_v2 import make_dxt5_dds
+from ww2_osm_buildings import generate_ww2_osm_buildings
 
 
 def make_bgra8888_dds(img_rgba: Image.Image) -> bytes:
@@ -265,37 +266,107 @@ def build_predawn_sky_con(level_id: str) -> bytes:
     ).encode("latin1")
 
 
-def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
+def find_client_staticmeshes() -> set[str]:
+    """Scan FH2 and BF2 client archives for available `.staticmesh` assets."""
+    meshes = set()
+    client_zips = [
+        os.path.join(FH2_MOD, fn)
+        for fn in sorted(os.listdir(FH2_MOD))
+        if fn.startswith("objects_statics_client") and fn.endswith(".zip")
+    ]
+    bf2_cli = os.path.join(BF2_MOD, "Objects_client.zip")
+    if os.path.exists(bf2_cli):
+        client_zips.append(bf2_cli)
+    for zp in client_zips:
+        with zipfile.ZipFile(zp, "r") as z:
+            for n in z.namelist():
+                nl = n.lower().replace("\\", "/")
+                if nl.endswith(".staticmesh"):
+                    meshes.add(os.path.basename(nl)[:-11])
+    return meshes
+
+
+def build_ww2_static_objects(
+    v2_so: str,
+    hp: np.ndarray,
+    sample_h,
+    templates: set[str],
+    client_meshes: set[str],
+    cp_positions: list[tuple[float, float]],
+    spawner_positions: list[tuple[float, float]],
+) -> tuple[str, list[tuple[float, float, float]], dict]:
     """
-    Upgrade base V2 StaticObjects.con with:
-      1. Grounded FH2 sandbags (`sandbg_6m` re-seated to terrain height, fixing +0.48m float)
-         and anti-tank hedgehogs (`hedgehog`).
-      2. Authentic Grad Fuzine Renaissance castle complex (`chateaux`, `crete_castle_tower1`,
-         `crete_castle_tower2`, `crete_castle_10m_gate`, `crete_castle_10m` curtain walls),
-         replacing modern village houses, flat powerstation box, and oversized steel dam trusses.
-      3. Low stone river weir crest & grounded riverbed `rock2m` boulder.
-      4. SE Ljubljana 'Zica' fortifications (bunkers, barbed wire, mine signs, AT cover).
+    Build 100% authentic May 1945 WWII Ljubljana StaticObjects.con:
+      1. Keep ONLY bridges, rocks, fences (excluding old fake Grad Fuzine walls),
+         remapped FH2 sandbags (`sandbg_6m`), anti-tank hedgehogs (`hedgehog`),
+         and WWII wooden telegraph poles (`fh_cablepole_1arm`).
+      2. Drop 100% of modern vanilla BF2 buildings, streetlights, towers,
+         powerstation, dam truss, brickwalls, and fake Grad Fuzine Castle pieces.
+      3. Generate ALL buildings directly from real `.osm_cache/osm_*.xml`
+         footprints + 0.5m GURS `ndmp/` heights using verified non-snow WWII
+         European FH2 building statics.
+      4. Add SE Ljubljana 'Zica' fortifications (bunkers, barbed wire, mine signs,
+         hedgehogs, dragon's teeth, sandbags), skipping any wire segment that
+         would clip inside a placed building footprint.
     """
     static_remap = {
         "mi_sandbags_circle_half": "sandbg_6m",
         "concretebarrier": "hedgehog",
+        "cablepole": "fh_cablepole_1arm",
     }
-    for old_t, new_t in static_remap.items():
+    for new_t in static_remap.values():
         assert new_t.lower() in templates, f"Missing FH2 static remap target: {new_t}"
+        assert new_t.lower() in client_meshes, f"Missing client staticmesh for: {new_t}"
 
-    # Remove oversized dam trusses & modern placeholder buildings on the Grad Fuzine castle footprint
-    remove_targets = [
-        ("dam_ironbridge_part2", -264.0, 542.0),
-        ("dam_ironbridge_part2", -230.0, 554.0),
-        ("chpowerstation",       -284.0, 564.0),
-        ("ch_house_modern_02",   -272.2, 568.3),
-        ("ch_house_modern_02",   -293.4, 607.1),
-        ("ch_house_modern_02_v2", -312.4, 557.9),
-        ("brickwall",            -272.0, 567.0),
-        ("brickwall",            -295.0, 610.0),
+    # Drop 100% of modern vanilla BF2 buildings, streetlights, towers & fake castle/weir pieces
+    drop_templates = {
+        "office_building",
+        "ch_house_modern_01",
+        "ch_house_modern_01_v2",
+        "ch_house_modern_02",
+        "ch_house_modern_02_v2",
+        "ch_house_modern_03",
+        "constructhouse_01",
+        "constructhouse_01_v2",
+        "lrgfactorybuilding",
+        "midfactorybuilding",
+        "lrgstrgbuilding_01",
+        "lrgstrgbuilding_02",
+        "lrgstrgbuilding_03",
+        "lrgstrgbuilding_04",
+        "storage_shed",
+        "gatehouse",
+        "toolshed",
+        "chimney_02",
+        "silo_02",
+        "oilscistern_01",
+        "fueltank_01",
+        "brickwall",
+        "chpowerstation",
+        "dam_ironbridge_part2",
+        "lamp_post",
+        "antennamast",
+        "chateaux",
+        "crete_castle_tower1",
+        "crete_castle_tower2",
+        "crete_castle_10m_gate",
+        "crete_castle_10m",
+        "mi_guard_tower_mech",
+        "mi_guard_tower_us",
+        "dock_ramp",
+        "dock_straight_10m",
+        "gate_boom",
+        "boxesonpallet_01",
+        "woodencrate_1m",
+    }
+
+    # Remove the 3 fake Grad Fuzine castle courtyard stonefence_10m walls from V2
+    fake_castle_walls = [
+        ("stonefence_10m", -264.0, 608.0),
+        ("stonefence_10m", -246.0, 617.0),
+        ("stonefence_10m", -237.0, 599.0),
     ]
 
-    # Parse and rewrite object blocks cleanly so remapped sandbags & rocks get exact grounded Y
     block_re = re.compile(
         r"Object\.create\s+(\S+)\s*\r?\n"
         r"Object\.absolutePosition\s+([-\d.]+)/([-\d.]+)/([-\d.]+)\s*\r?\n"
@@ -303,33 +374,43 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
         r"(?:Object\.layer\s+\S+\s*\r?\n?)?",
     )
 
-    removed_count = 0
+    dropped_count = 0
+    kept_non_bldg = 0
     regrounded_sandbags = 0
     regrounded_rocks = 0
+    regrounded_poles = 0
+    emitted_templates = set()
 
     def _rewrite_block(m: re.Match) -> str:
-        nonlocal removed_count, regrounded_sandbags, regrounded_rocks
+        nonlocal dropped_count, kept_non_bldg, regrounded_sandbags, regrounded_rocks, regrounded_poles
         tpl, xs, ys, zs, r0, r1, r2 = m.groups()
         ox, oy, oz = float(xs), float(ys), float(zs)
         tl = tpl.lower()
 
-        for rt, rx, rz in remove_targets:
+        if tl in drop_templates:
+            dropped_count += 1
+            return ""
+        for rt, rx, rz in fake_castle_walls:
             if tl == rt and math.hypot(ox - rx, oz - rz) < 6.0:
-                removed_count += 1
+                dropped_count += 1
                 return ""
 
         new_tpl = static_remap.get(tl, tpl)
         new_y = oy
         if tl == "mi_sandbags_circle_half":
-            # FH2 sandbg_6m pivot is at -0.02m (not -0.50m like vanilla mi_sandbags_circle_half)
             new_y = sample_h(ox, oz)
             regrounded_sandbags += 1
+        elif tl == "cablepole":
+            new_y = sample_h(ox, oz) - 0.60
+            regrounded_poles += 1
         elif tl == "rock2m":
             ty = sample_h(ox, oz)
             if oy - 0.85 > ty + 0.25:
                 new_y = ty + 0.65
                 regrounded_rocks += 1
 
+        emitted_templates.add(new_tpl.lower())
+        kept_non_bldg += 1
         return (
             f"Object.create {new_tpl}\r\n"
             f"Object.absolutePosition {ox:.3f}/{new_y:.3f}/{oz:.3f}\r\n"
@@ -337,42 +418,67 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
             f"Object.layer 1\r\n"
         )
 
-    ww2_so = block_re.sub(_rewrite_block, v2_so)
-    print(f"   Castle cleanup: removed={removed_count}, regrounded sandbags={regrounded_sandbags}, rocks={regrounded_rocks}")
+    base_so = block_re.sub(_rewrite_block, v2_so)
+    print(
+        f"   Base cleanup: dropped={dropped_count} modern/fake objects, kept={kept_non_bldg} "
+        f"(sandbags={regrounded_sandbags}, poles={regrounded_poles}, rocks={regrounded_rocks})"
+    )
 
-    placements = []
-
-    # 0. Authentic Grad Fuzine Renaissance Castle complex on NW bank facing Fuzine_Castle_Bridge
-    castle_templates = ("chateaux", "crete_castle_tower1", "crete_castle_tower2", "crete_castle_10m_gate", "crete_castle_10m")
-    for ct in castle_templates:
-        assert ct in templates, f"Missing FH2 castle template: {ct}"
-
-    def add_placed(tpl: str, px: float, py: float, pz: float, pyaw: float):
-        placements.append((tpl, px, py, pz, pyaw))
-
-    # Main castle palace facing ESE toward the bridge (sin(116), cos(116) = (+0.899, -0.438))
-    add_placed("chateaux",              -290.0, sample_h(-290.0, 594.0) + 1.40, 594.0, 116.0)
-    # Gatehouse wall perpendicular to bridge (X normal points (+0.899, -0.438) at yaw=26 deg)
-    add_placed("crete_castle_10m_gate", -262.0, sample_h(-262.0, 588.0) - 0.35, 588.0,  26.0)
-    # Flanking curtain walls & corner towers parallel to river edge (yaw=26 deg, Z-axis = (0.438, 0.899))
-    add_placed("crete_castle_10m",      -266.4, sample_h(-266.4, 579.0) - 0.35, 579.0,  26.0)
-    add_placed("crete_castle_10m",      -257.6, sample_h(-257.6, 597.0) - 0.35, 597.0,  26.0)
-    add_placed("crete_castle_tower1",   -269.0, sample_h(-269.0, 573.0) + 0.35, 573.0,  26.0)
-    add_placed("crete_castle_tower2",   -255.0, sample_h(-255.0, 603.0) + 0.35, 603.0,  26.0)
-    # Low stone weir crest across the river channel (top ~1.3m above 269.50m water surface, unobstructed view!)
-    add_placed("crete_castle_10m",      -258.0, 263.80, 544.0, 69.6)
-    add_placed("crete_castle_10m",      -248.5, 263.80, 547.5, 69.6)
-    add_placed("crete_castle_10m",      -239.0, 263.80, 551.0, 69.6)
-
-    # 1. Concrete bunkers along the historical Zica / Sv. Urh / Bridgehead / Grad Fuzine line
-    for tpl, px, pz, pyaw in [
+    # Historical Zica bunker positions (reserved before OSM building placement)
+    bunker_defs = [
         ("fh_eu_bunker1",  320.0, -560.0, 175.0),
         ("bunkerbox",      398.0, -548.0, 165.0),
         ("bunkerbox",      316.0, -162.0, 160.0),
         ("bunkerbox",       78.0,  426.0, 195.0),
         ("fh_eu_bunker1", -158.0,  526.0, 185.0),
         ("bunkerbox",     -218.0,  522.0, 140.0),
-    ]:
+    ]
+    bunker_positions = [(px, pz) for _, px, pz, _ in bunker_defs]
+
+    # Generate 100% authentic WWII European FH2 buildings from real OSM + 0.5m GURS nDMP
+    osm_cache_dir = os.path.join(WORKSPACE, ".osm_cache")
+    ndmp_dir = os.path.join(WORKSPACE, "ndmp")
+    ww2_buildings, bldg_stats = generate_ww2_osm_buildings(
+        hp=hp,
+        sample_h=sample_h,
+        osm_cache_dir=osm_cache_dir,
+        ndmp_dir=ndmp_dir,
+        cp_positions=cp_positions,
+        spawner_positions=spawner_positions,
+        bunker_positions=bunker_positions,
+    )
+    print(
+        f"   OSM WWII buildings: {bldg_stats['placed_total']} placed from {bldg_stats['osm_total']} OSM polygons "
+        f"| categories={bldg_stats['by_category']} "
+        f"| churches={bldg_stats['churches']} "
+        f"| Papirnica Vevce halls={bldg_stats['mill_halls']}, chimneys={bldg_stats['chimneys']}, tanks={bldg_stats['tanks']}"
+    )
+
+    bldg_footprints = [(cx, cz, clear_r) for _, _, _, _, _, cx, cz, clear_r in ww2_buildings]
+
+    def hits_building(px: float, pz: float, pad: float = 0.5) -> bool:
+        for bx, bz, br in bldg_footprints:
+            if (px - bx) ** 2 + (pz - bz) ** 2 < (br + pad) ** 2:
+                return True
+        return False
+
+    bldg_lines = ["\r\nrem *** Real OSM + GURS nDMP WWII European FH2 Buildings ***"]
+    for tpl, px, py, pz, pyaw, _, _, _ in ww2_buildings:
+        assert tpl.lower() in templates, f"Missing FH2 server template: {tpl}"
+        assert tpl.lower() in client_meshes, f"Missing FH2 client staticmesh: {tpl}"
+        emitted_templates.add(tpl.lower())
+        bldg_lines.append(f"Object.create {tpl}")
+        bldg_lines.append(f"Object.absolutePosition {px:.3f}/{py:.3f}/{pz:.3f}")
+        bldg_lines.append(f"Object.rotation {pyaw:.1f}/0.0/0.0")
+        bldg_lines.append("Object.layer 1")
+
+    placements = []
+
+    def add_placed(tpl: str, px: float, py: float, pz: float, pyaw: float):
+        placements.append((tpl, px, py, pz, pyaw))
+
+    # 1. Concrete bunkers along the historical Zica / Zadvor / Papirnica Vevce line
+    for tpl, px, pz, pyaw in bunker_defs:
         py = sample_h(px, pz)
         if py >= SEA_WATER_LEVEL + 0.35:
             add_placed(tpl, px, py, pz, pyaw)
@@ -386,6 +492,7 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
         [(395.0, -155.0), (435.0, -148.0)],
     ]
     wire_idx = 0
+    skipped_wires = 0
     for arc in wire_arcs:
         for i in range(len(arc) - 1):
             x0, z0 = arc[i]
@@ -400,14 +507,19 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
                     continue
                 t = (s + 0.5) / steps
                 wx, wz = x0 + dx * t, z0 + dz * t
+                if hits_building(wx, wz, pad=1.0):
+                    skipped_wires += 1
+                    wire_idx += 1
+                    continue
                 wy = sample_h(wx, wz)
                 if wy >= SEA_WATER_LEVEL + 0.35:
                     tpl = "barbedfence2" if (wire_idx % 2 == 0) else "barbedfence3"
                     add_placed(tpl, wx, wy, wz, yaw)
                     if wire_idx % 5 == 0:
-                        my = sample_h(wx + 1.5, wz - 4.0)
-                        if my >= SEA_WATER_LEVEL + 0.35:
-                            add_placed("common_minesignal_german", wx + 1.5, my, wz - 4.0, yaw)
+                        mx, mz = wx + 1.5, wz - 4.0
+                        my = sample_h(mx, mz)
+                        if my >= SEA_WATER_LEVEL + 0.35 and not hits_building(mx, mz, pad=0.5):
+                            add_placed("common_minesignal_german", mx, my, mz, yaw)
                 wire_idx += 1
 
     # 3. Anti-tank hedgehogs, dragon's teeth & sandbags flanking bridge approaches
@@ -427,23 +539,74 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
         ("sandbg_6m",      -204.0,  532.0, 165.0),
     ]:
         py = sample_h(px, pz)
-        if py >= SEA_WATER_LEVEL + 0.35:
+        if py >= SEA_WATER_LEVEL + 0.35 and not hits_building(px, pz, pad=0.5):
             add_placed(tpl, px, py, pz, pyaw)
 
-    lines = ["\r\nrem *** Grad Fuzine Renaissance Castle & May 1945 Zica Fortifications ***"]
+    fort_lines = ["\r\nrem *** May 1945 Ljubljana Zica Fortifications ***"]
     added = 0
     for tpl, px, py, pz, pyaw in placements:
         assert tpl.lower() in templates, f"Missing FH2 static fortification template: {tpl}"
+        assert tpl.lower() in client_meshes, f"Missing FH2 client staticmesh: {tpl}"
         if abs(px) > 945.0 or abs(pz) > 945.0:
             continue
-        lines.append(f"Object.create {tpl}")
-        lines.append(f"Object.absolutePosition {px:.3f}/{py:.3f}/{pz:.3f}")
-        lines.append(f"Object.rotation {pyaw:.1f}/0.0/0.0")
-        lines.append("Object.layer 1")
+        emitted_templates.add(tpl.lower())
+        fort_lines.append(f"Object.create {tpl}")
+        fort_lines.append(f"Object.absolutePosition {px:.3f}/{py:.3f}/{pz:.3f}")
+        fort_lines.append(f"Object.rotation {pyaw:.1f}/0.0/0.0")
+        fort_lines.append("Object.layer 1")
         added += 1
 
-    print(f"   Added {added} castle, stone weir, and May 1945 Zica fortification objects")
-    return ww2_so.rstrip() + "\r\n" + "\r\n".join(lines) + "\r\n"
+    # Final strict verification: every single emitted static exists on BOTH server and client
+    for et in sorted(emitted_templates):
+        assert et in templates, f"Emitted static missing from server archives: {et}"
+        assert et in client_meshes, f"Emitted static missing from client .staticmesh archives: {et}"
+
+    print(
+        f"   Added {added} May 1945 Zica fortification objects (skipped {skipped_wires} wires near buildings); "
+        f"verified {len(emitted_templates)} unique static templates on server+client"
+    )
+    return (
+        base_so.rstrip() + "\r\n" + "\r\n".join(bldg_lines) + "\r\n" + "\r\n".join(fort_lines) + "\r\n",
+        bldg_footprints,
+        bldg_stats,
+    )
+
+
+def prune_overgrowth_collision(og_text: str, bldg_footprints: list[tuple[float, float, float]]) -> tuple[str, int]:
+    """Remove OvergrowthCollision trees that intersect placed WWII building footprints."""
+    from collections import defaultdict
+
+    cell = 48.0
+    grid: dict[tuple[int, int], list[tuple[float, float, float]]] = defaultdict(list)
+    for bx, bz, br in bldg_footprints:
+        r_pad = br + 1.5
+        gx0 = int(math.floor((bx - r_pad) / cell))
+        gx1 = int(math.floor((bx + r_pad) / cell))
+        gz0 = int(math.floor((bz - r_pad) / cell))
+        gz1 = int(math.floor((bz + r_pad) / cell))
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                grid[(gx, gz)].append((bx, bz, r_pad))
+
+    pruned = 0
+    block_re = re.compile(
+        r"Object\.create\s+\S+\s*\r?\n"
+        r"Object\.absoluteTransformation\s+\[[^\]]+\]\[[^\]]+\]\[[^\]]+\]\[([-\d.]+)/([-\d.]+)/([-\d.]+)/1\]\s*\r?\n"
+        r"Object\.isOvergrowth\s+\d+\s*\r?\n?",
+    )
+
+    def _filter_tree(m: re.Match) -> str:
+        nonlocal pruned
+        tx, tz = float(m.group(1)), float(m.group(3))
+        gx, gz = int(math.floor(tx / cell)), int(math.floor(tz / cell))
+        for bx, bz, r_pad in grid.get((gx, gz), ()):
+            if (tx - bx) ** 2 + (tz - bz) ** 2 < r_pad * r_pad:
+                pruned += 1
+                return ""
+        return m.group(0)
+
+    cleaned = block_re.sub(_filter_tree, og_text)
+    return cleaned, pruned
 
 
 def generate_ww2_loadmap(src_png: str, out_dir: str, cps: list, title: str, subtitle: str, legend: str, is_predawn: bool):
@@ -522,7 +685,7 @@ def write_utxt_localization(level_id: str, display_name: str, briefing: str, cps
     print(f"   Wrote UTF-16LE localization: {utxt_path} ({len(entries)} entries)")
 
 
-def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: dict):
+def build_variant(variant: dict, templates: set[str], client_meshes: set[str], incs: set[str], v2_data: dict):
     level_id = variant["level_id"]
     is_predawn = variant["is_predawn"]
     is_breakthrough = variant["is_breakthrough"]
@@ -582,20 +745,20 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
         assert p_inc.lower() in incs, f"Missing pickup .inc: {p_inc}"
 
     # Starting CP ownership: Breakthrough = Axis holds 5/6; Daylight Conquest = 1 each + 4 neutral
+    # True real-world May 1945 Ljubljana locations inside our 2km x 2km map window
     cps = [
-        (1, f"CP_64_{level_id}_partisan_hq",   "Golovec Ridge (Stab NOVJ)",                     -150.0, -680.0, 1),
-        (2, f"CP_64_{level_id}_zadvor",        "Zadvor Zica Bunker Line (Bunkerji Zadvor)",      360.0, -520.0, 2 if is_breakthrough else 0),
-        (3, f"CP_64_{level_id}_zadvor_bridge", "Zadvor Bridge (Most Zadvor)",                    340.0, -140.0, 2 if is_breakthrough else 0),
-        (4, f"CP_64_{level_id}_vevce_mill",    "Papirnica Vevce (Paper Mill Strongpoint)",       110.0,  440.0, 2 if is_breakthrough else 0),
-        (5, f"CP_64_{level_id}_grad_fuzine",   "Grad Fuzine (Axis Command & Mortar Battery)",   -190.0,  545.0, 2 if is_breakthrough else 0),
-        (6, f"CP_64_{level_id}_axis_hq",       "Fuzine North Bank (Axis Retreat Corridor)",     -120.0,  810.0, 2),
+        (1, f"CP_64_{level_id}_partisan_hq",     "Golovec - Dobrunje Ridge (Stab NOVJ)",          -150.0, -680.0, 1),
+        (2, f"CP_64_{level_id}_zadvor",          "Zadvor Zica Bunker Line (Bunkerji Zadvor)",      360.0, -520.0, 2 if is_breakthrough else 0),
+        (3, f"CP_64_{level_id}_zadvor_bridge",   "Zadvor South Crossing (Most Zadvor)",            340.0, -140.0, 2 if is_breakthrough else 0),
+        (4, f"CP_64_{level_id}_vevce_east",      "Vevce East Strongpoint (Vzhodno Vevce)",         110.0,  440.0, 2 if is_breakthrough else 0),
+        (5, f"CP_64_{level_id}_papirnica_vevce", "Papirnica Vevce (Paper Mill & Axis Command)",   -190.0,  545.0, 2 if is_breakthrough else 0),
+        (6, f"CP_64_{level_id}_vevce_north",     "Vevce North Bank (Papirniski trg)",             -120.0,  810.0, 2),
     ]
     for cp_id, cp_key, label, wx, wz, team in cps:
         th = sample_h(wx, wz)
         assert th >= SEA_WATER_LEVEL + 0.5, f"CP {cp_key} underwater: {th:.2f}m"
 
     custom_cli, custom_menu = build_custom_flag_archives(out_dir)
-    ww2_so = build_ww2_static_objects(v2_data["so"], sample_h, templates)
 
     # ClientArchives.con & tmp.con
     client_archives_con = (
@@ -724,27 +887,10 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     ]
     init_con = ("\r\n".join(init_lines)).encode("latin1")
 
-    # GameplayObjects.con — infantry-first May 1945 Ljubljana force mix
-    gpo = [
-        f"rem *** {variant['display_name']} ***",
-        "CombatAreaManager.use 1",
-        "CombatAreaManager.timeAllowedOutside 10.000000",
-        "",
-        "CombatArea.create CombatArea_Golovec",
-        "CombatArea.min 0.000000/0.000000",
-        "CombatArea.max 0.000000/0.000000",
-        "CombatArea.addAreaPoint -950.000/-950.000",
-        "CombatArea.addAreaPoint 950.000/-950.000",
-        "CombatArea.addAreaPoint 950.000/950.000",
-        "CombatArea.addAreaPoint -950.000/950.000",
-        "CombatArea.team 0",
-        "CombatArea.vehicles 4",
-        "CombatArea.layer 1",
-        "CombatArea.usedByPathFinding 1",
-        "",
-        "if v_arg1 == host",
-        "",
-    ]
+    # GameplayObjects.con — infantry-first May 1945 Ljubljana force mix (exact stock FH2 structure)
+    spawner_defs = []
+    spawner_creates = []
+    spawner_positions = []
 
     def add_spawner(sp_name: str, cp_id: int, v1: str, v2: str, x: float, z: float, yaw: float = 0.0, water: bool = False):
         assert v1.lower() in templates, f"Missing team1 template: {v1}"
@@ -752,7 +898,8 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
         y = SEA_WATER_LEVEL + 0.35 if water else sample_h(x, z) + 0.35
         if not water:
             assert y >= SEA_WATER_LEVEL + 0.65, f"Spawner {sp_name} too close to water: {y:.2f}m"
-        gpo.extend([
+            spawner_positions.append((x, z))
+        spawner_defs.extend([
             f"ObjectTemplate.create ObjectSpawner {sp_name}",
             f"ObjectTemplate.activeSafe ObjectSpawner {sp_name}",
             "ObjectTemplate.isNotSaveable 1",
@@ -762,11 +909,13 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
             "ObjectTemplate.minSpawnDelay 20",
             "ObjectTemplate.maxSpawnDelay 40",
             "",
-            f"Object.create {sp_name}",
-            f"Object.absolutePosition {x:.3f}/{y:.3f}/{z:.3f}",
-            f"Object.rotation {yaw:.1f}/0.0/0.0",
-            f"Object.setControlPointId {cp_id}",
-            "Object.layer 1",
+        ])
+        spawner_creates.extend([
+            f"   Object.create {sp_name}",
+            f"   Object.absolutePosition {x:.3f}/{y:.3f}/{z:.3f}",
+            f"   Object.rotation {yaw:.1f}/0.0/0.0",
+            f"   Object.setControlPointId {cp_id}",
+            "   Object.layer 1",
             "",
         ])
 
@@ -787,25 +936,25 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     add_spawner("WW2_Bridge_AT",        3, "zis3_static",            "pak40_static",     340.0, -124.0,  12.0)
     add_spawner("WW2_Bridge_Jeep",      3, "willysmb_us",            "kubelwagen",       326.0, -148.0,  12.0)
 
-    # CP 4 — Papirnica Vevce (Paper Mill Strongpoint): MG42 overwatch, scout car, AA
+    # CP 4 — Vevce East Strongpoint: MG42 overwatch, scout car, AA
     add_spawner("WW2_Vevce_MG",         4, "maxim_mg_sandbag",       "mg42_lafette",      86.0,  428.0, 195.0)
     add_spawner("WW2_Vevce_Scout",      4, "ba_64m",                 "bmw_r75",          102.0,  428.0,   0.0)
     add_spawner("WW2_Vevce_AA",         4, "zis3_static",            "flakvierling38",   122.0,  450.0, 180.0)
 
-    # CP 5 — Grad Fuzine (Axis Command & Mortar Battery): Mortar battery, MG42, PaK 40, Kubelwagen
-    add_spawner("WW2_Grad_Mortar",      5, "3inchmortar",            "81mm_mortar_m1",  -164.0,  536.0, 185.0)
-    add_spawner("WW2_Grad_MG",          5, "maxim_mg_sandbag",       "mg42_lafette",    -208.0,  526.0, 150.0)
-    add_spawner("WW2_Grad_AT",          5, "zis3_static",            "pak40_static",    -198.0,  559.0, 180.0)
-    add_spawner("WW2_Grad_Jeep",        5, "willysmb_us",            "kubelwagen",      -176.0,  540.0, 180.0)
+    # CP 5 — Papirnica Vevce (Paper Mill & Axis Command): Mortar battery, MG42, PaK 40, Kubelwagen
+    add_spawner("WW2_Mill_Mortar",      5, "3inchmortar",            "81mm_mortar_m1",  -164.0,  536.0, 185.0)
+    add_spawner("WW2_Mill_MG",          5, "maxim_mg_sandbag",       "mg42_lafette",    -208.0,  526.0, 150.0)
+    add_spawner("WW2_Mill_AT",          5, "zis3_static",            "pak40_static",    -198.0,  559.0, 180.0)
+    add_spawner("WW2_Mill_Jeep",        5, "willysmb_us",            "kubelwagen",      -176.0,  540.0, 180.0)
 
-    # CP 6 — Fuzine North Bank (Axis Retreat Corridor): 1 light Hetzer, Sd.Kfz. 251, OpelBlitz Flak, Flakvierling 38
+    # CP 6 — Vevce North Bank (Papirniski trg): 1 light Hetzer, Sd.Kfz. 251, OpelBlitz Flak, Flakvierling 38
     add_spawner("WW2_Axis_Hetzer",      6, "m3a1_stuart",            "hetzer_1945",     -104.0,  798.0, 180.0)
     add_spawner("WW2_Axis_APC",         6, "universalcarrier_bren",  "sdkfz251_d",      -134.0,  798.0, 180.0)
     add_spawner("WW2_Axis_Truck",       6, "studebaker_us6",         "opelblitz_flak38", -96.0,  824.0, 180.0)
     add_spawner("WW2_Axis_AA",          6, "zis3_static",            "flakvierling38",  -142.0,  824.0, 180.0)
 
     # Ljubljanica River flanking boats (water level)
-    add_spawner("WW2_Boat_Grad",        5, "sturmboot39", "sturmboot39", -240.0, 586.0, 90.0, water=True)
+    add_spawner("WW2_Boat_Mill",        5, "sturmboot39", "sturmboot39", -240.0, 586.0, 90.0, water=True)
     add_spawner("WW2_Boat_Zadvor",      3, "sturmboot39", "sturmboot39",  370.0, -76.0, 12.0, water=True)
 
     # WWII Weapon Pickup Crates at bunkers & key strongpoints
@@ -816,11 +965,66 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     add_spawner("WW2_Pickup_Bridge_CQB",   3, "RE_PickUpAssaultPPSh41",  "GW_PickUpPanzerfaust60m",  334.0, -138.0, 0.0)
     add_spawner("WW2_Pickup_Vevce_Sniper", 4, "RE_PickUpSniper",         "GW_PickUpSniperK98Late",   106.0,  444.0, 0.0)
     add_spawner("WW2_Pickup_Vevce_CQB",    4, "BW_PickUpAssaultStenMK2", "GW_PickUpAssaultStG44",    114.0,  436.0, 0.0)
-    add_spawner("WW2_Pickup_Grad_CQB",     5, "RE_PickUpAssaultPPSh41",  "GW_PickUpAssaultStG44",   -184.0,  549.0, 0.0)
-    add_spawner("WW2_Pickup_Grad_Sniper",  5, "RE_PickUpSniper",         "GW_PickUpSniperK98Late",  -194.0,  541.0, 0.0)
+    add_spawner("WW2_Pickup_Mill_CQB",     5, "RE_PickUpAssaultPPSh41",  "GW_PickUpAssaultStG44",   -184.0,  549.0, 0.0)
+    add_spawner("WW2_Pickup_Mill_Sniper",  5, "RE_PickUpSniper",         "GW_PickUpSniperK98Late",  -194.0,  541.0, 0.0)
     add_spawner("WW2_Pickup_AxisHQ_AT",    6, "BW_PickUpAntitankPiat",   "GW_PickUpPanzerfaust60m", -116.0,  806.0, 0.0)
 
-    # Control Points
+    gpo = [
+        f"rem *** {variant['display_name']} ***",
+        "rem Auto-added FH2 AiFixes",
+        "run /AIFixes/aifixes.con",
+        "",
+        "rem ********** Object Spawner **********",
+        *spawner_defs,
+        "if v_arg1 == host",
+        "",
+        *spawner_creates,
+        "endIf",
+        "",
+        "rem ********** Spawn Points **********",
+    ]
+
+    # 6 dry infantry spawn points per CP (36 total) — outside host guard
+    spawn_positions = []
+    for cp_id, cp_key, label, wx, wz, team in cps:
+        for s_idx in range(6):
+            ang = math.radians(s_idx * 60.0)
+            sx = wx + 8.0 * math.cos(ang)
+            sz = wz + 8.0 * math.sin(ang)
+            sy = sample_h(sx, sz) + 0.15
+            if sy < SEA_WATER_LEVEL + 0.4:
+                sx, sz, sy = wx, wz, sample_h(wx, wz) + 0.15
+            spawn_positions.append((sx, sz))
+            sp_id = f"{cp_key}_spawn_{s_idx + 1}"
+            gpo.extend([
+                f"ObjectTemplate.create SpawnPoint {sp_id}",
+                f"ObjectTemplate.activeSafe SpawnPoint {sp_id}",
+                "ObjectTemplate.isNotSaveable 1",
+                "ObjectTemplate.setSpawnPositionOffset 0/1.25/0",
+                f"ObjectTemplate.setControlPointId {cp_id}",
+                "",
+                f"Object.create {sp_id}",
+                f"Object.absolutePosition {sx:.3f}/{sy:.3f}/{sz:.3f}",
+                "Object.rotation 0.0/0.0/0.0",
+                "Object.layer 1",
+                "",
+            ])
+
+    # Build StaticObjects.con AFTER knowing all CP, spawner & spawn point positions
+    cp_positions = [(wx, wz) for _, _, _, wx, wz, _ in cps]
+    ww2_so, bldg_footprints, bldg_stats = build_ww2_static_objects(
+        v2_data["so"],
+        hp,
+        sample_h,
+        templates,
+        client_meshes,
+        cp_positions=cp_positions,
+        spawner_positions=spawner_positions + spawn_positions,
+    )
+
+    # Control Point templates outside host guard (exact stock FH2 flagpole syntax)
+    gpo.append("rem ********** Control Points **********")
+    cp_creates = []
     for cp_id, cp_key, label, wx, wz, team in cps:
         wy = sample_h(wx, wz)
         gpo.extend([
@@ -832,11 +1036,12 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
             "ObjectTemplate.hasMobilePhysics 0",
             "ObjectTemplate.hasCollisionPhysics 1",
             "ObjectTemplate.physicsType Mesh",
-            "ObjectTemplate.geometry flagpole",
-            f"ObjectTemplate.controlPointId {cp_id}",
+            "rem -------------------------------------",
+            "ObjectTemplate.addTemplate flagpole",
+            "rem -------------------------------------",
             f"ObjectTemplate.setControlPointName {cp_key}",
-            "ObjectTemplate.radius 12",
             f"ObjectTemplate.team {team}",
+            f"ObjectTemplate.controlPointId {cp_id}",
             f"ObjectTemplate.areaValueTeam1 {34 if team == 1 else 25}",
             f"ObjectTemplate.areaValueTeam2 {34 if team == 2 else 25}",
             "ObjectTemplate.timeToGetControl 15",
@@ -844,44 +1049,37 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
             "ObjectTemplate.unableToChangeTeam 0",
             "ObjectTemplate.onlyTakeableByTeam 0",
             "ObjectTemplate.hoistMinMax 0.2/0.9",
-            "ObjectTemplate.flagTemplateTeam0 flag_neutral",
-            "ObjectTemplate.flagTemplateTeam1 flag_ru",
-            "ObjectTemplate.flagTemplateTeam2 flag_de",
             "",
-            f"Object.create {cp_key}",
-            f"Object.absolutePosition {wx:.3f}/{wy:.3f}/{wz:.3f}",
-            "Object.rotation 0.0/0.0/0.0",
-            "Object.layer 1",
+        ])
+        cp_creates.extend([
+            f"   Object.create {cp_key}",
+            f"   Object.absolutePosition {wx:.3f}/{wy:.3f}/{wz:.3f}",
+            "   Object.layer 1",
             "",
         ])
 
-    # 6 dry infantry spawn points per CP (36 total)
-    for cp_id, cp_key, label, wx, wz, team in cps:
-        for s_idx in range(6):
-            ang = math.radians(s_idx * 60.0)
-            sx = wx + 8.0 * math.cos(ang)
-            sz = wz + 8.0 * math.sin(ang)
-            sy = sample_h(sx, sz) + 0.15
-            if sy < SEA_WATER_LEVEL + 0.4:
-                sx, sz, sy = wx, wz, sample_h(wx, wz) + 0.15
-            sp_id = f"{cp_key}_spawn_{s_idx + 1}"
-            gpo.extend([
-                f"ObjectTemplate.create SpawnPoint {sp_id}",
-                f"ObjectTemplate.activeSafe SpawnPoint {sp_id}",
-                "ObjectTemplate.isNotSaveable 1",
-                f"ObjectTemplate.setControlPointId {cp_id}",
-                "ObjectTemplate.setEnterOnSpawn 0",
-                "ObjectTemplate.setScatterSpawnPositions 1",
-                "",
-                f"Object.create {sp_id}",
-                f"Object.absolutePosition {sx:.3f}/{sy:.3f}/{sz:.3f}",
-                "Object.rotation 0.0/0.0/0.0",
-                f"Object.setControlPointId {cp_id}",
-                "Object.layer 1",
-                "",
-            ])
-
-    gpo.append("endIf\r\n")
+    gpo.extend([
+        "if v_arg1 == host",
+        "",
+        *cp_creates,
+        "endIf",
+        "",
+        "CombatAreaManager.use 1",
+        "CombatAreaManager.timeAllowedOutside 10.000000",
+        "",
+        "CombatArea.create CombatArea_Golovec",
+        "CombatArea.min 0.000000/0.000000",
+        "CombatArea.max 0.000000/0.000000",
+        "CombatArea.addAreaPoint -950.000/-950.000",
+        "CombatArea.addAreaPoint 950.000/-950.000",
+        "CombatArea.addAreaPoint 950.000/950.000",
+        "CombatArea.addAreaPoint -950.000/950.000",
+        "CombatArea.team 0",
+        "CombatArea.vehicles 4",
+        "CombatArea.layer 1",
+        "CombatArea.usedByPathFinding 1",
+        "",
+    ])
     gpo_bytes = ("\r\n".join(gpo)).encode("latin1")
 
     # Stock FH2 AI.ai & StrategicAreas.ai (reflecting variant's starting ownership!)
@@ -907,8 +1105,8 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     key_by_id = {c[0]: c[1] for c in cps}
     sa_lines = ["rem *** Create strategic areas ***"]
     for cp_id, cp_key, _, _, _, _ in cps:
-        sa_lines.append(f"aiStrategicArea.createFromControlPoint {cp_key} {500 + cp_id} 50")
-        sa_lines.append("aiStrategicArea.layer 6")
+        sa_lines.append(f"aiStrategicArea.createFromControlPoint {cp_key} {cp_id} 50")
+        sa_lines.append("aiStrategicArea.layer 1")
         sa_lines.append("")
     for cp_id, cp_key, _, wx, wz, team in cps:
         wy = sample_h(wx, wz) + 0.1
@@ -937,7 +1135,9 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     skip_exact = {
         "init.con", "init.con.bak", "tmp.con", "clientarchives.con", "staticobjects.con",
         "sky.con", "terrain.con", "gameplayobjects.con", "ai/ai.ai", "ai/strategicareas.ai",
+        "overgrowth/overgrowthcollision.con",
     }
+    pruned_trees = 0
     with zipfile.ZipFile(V2_SRV, "r") as zin, zipfile.ZipFile(out_srv, "w", compression=zipfile.ZIP_DEFLATED) as zout:
         seen = set()
         for item in zin.infolist():
@@ -946,39 +1146,80 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
                 continue
             seen.add(low)
             raw = zin.read(item.filename)
-            if low.endswith((".con", ".ai", ".cfg", ".tai")):
+            if low.endswith((".con", ".ai", ".cfg", ".tai", ".emi")):
                 raw = raw.decode("latin1").replace("slovenia_golovec_v2", level_id).encode("latin1")
             zout.writestr(item, raw)
+        with zipfile.ZipFile(V2_SRV, "r") as z_og:
+            og_key = next((n for n in z_og.namelist() if n.lower().replace("\\", "/") == "overgrowth/overgrowthcollision.con"), None)
+            if og_key:
+                og_raw = z_og.read(og_key).decode("latin1").replace("slovenia_golovec_v2", level_id)
+                og_clean, pruned_trees = prune_overgrowth_collision(og_raw, bldg_footprints)
+                zout.writestr("Overgrowth/OvergrowthCollision.con", og_clean.encode("latin1"))
+        print(f"   Pruned {pruned_trees} OvergrowthCollision trees intersecting WWII building footprints")
         zout.writestr("Init.con", init_con)
         zout.writestr("tmp.con", tmp_con)
         zout.writestr("ClientArchives.con", client_archives_con)
         zout.writestr("StaticObjects.con", ww2_so.encode("latin1"))
         zout.writestr("Sky.con", sky_con)
         zout.writestr("Terrain.con", ww2_terrain)
-        zout.writestr("GameplayObjects.con", gpo_bytes)
         zout.writestr("ai/AI.ai", ai_ai)
-        zout.writestr("AI/StrategicAreas.ai", sa_bytes)
         for mode in ("gpm_cq", "gpm_coop", "sp1"):
             for sz in ("16", "32", "64"):
                 zout.writestr(f"GameModes/{mode}/{sz}/GamePlayObjects.con", gpo_bytes)
                 if mode in ("gpm_coop", "sp1"):
                     zout.writestr(f"GameModes/{mode}/{sz}/AI/StrategicAreas.ai", sa_bytes)
+        for mode, sz in (("sp2", "32"), ("sp3", "64")):
+            zout.writestr(f"GameModes/{mode}/{sz}/GamePlayObjects.con", gpo_bytes)
+            zout.writestr(f"GameModes/{mode}/{sz}/AI/StrategicAreas.ai", sa_bytes)
 
-    # Repack client.zip rewriting all .con/.cfg/.tai references from slovenia_golovec_v2 -> level_id
-    # and excluding server-only scripts (init.con, sky.con, terrain.con) so client.zip never shadows WWII configs.
+    # Repack client.zip using a strict stock-FH2 client-only allowlist so client.zip
+    # NEVER shadows server.zip scripts (tmp.con, GameModes/*, Init.con, StaticObjects.con, etc.).
     out_cli = os.path.join(out_dir, "client.zip")
-    cli_skip = {"init.con", "sky.con", "terrain.con"}
+    cli_allow_prefixes = (
+        "colormaps/",
+        "detailmaps/",
+        "lowdetailmaps/",
+        "lightmaps/",
+        "envmaps/",
+        "hud/minimap/",
+        "roads/",
+    )
+    cli_allow_exact = {
+        "overgrowth/overgrowthatlas.tai",
+        "overgrowth/overgrowthatlas0.dds",
+        "undergrowth.cfg",
+        "undergrowth.dat",
+        "undergrowth.raw",
+        "undergrowthatlas.tai",
+        "undergrowthatlas0.dds",
+        "water/envmap.dds",
+        "groundhemi.dds",
+        "lowdetailtexture.dds",
+        "terraindata.raw",
+    }
     with zipfile.ZipFile(V2_CLI, "r") as zin, zipfile.ZipFile(out_cli, "w", compression=zipfile.ZIP_STORED) as zout:
         seen_c = set()
         for item in zin.infolist():
             low = item.filename.lower().replace("\\", "/")
-            if low in cli_skip or low in seen_c:
+            if low in seen_c:
+                continue
+            if not (low in cli_allow_exact or low.startswith(cli_allow_prefixes)):
                 continue
             seen_c.add(low)
             raw = zin.read(item.filename)
-            if low.endswith((".con", ".cfg", ".tai")):
+            if low.endswith((".con", ".cfg", ".tai", ".emi")):
                 raw = raw.decode("latin1").replace("slovenia_golovec_v2", level_id).encode("latin1")
+            elif low == "terraindata.raw":
+                needle = b"Levels/slovenia_golovec_v2/"
+                assert raw.count(needle) == 4, f"Expected 4 terraindata.raw path refs, got {raw.count(needle)}"
+                raw = raw.replace(needle, f"Levels/{level_id}/".encode("latin1"))
             zout.writestr(item, raw)
+        if "undergrowth.cfg" not in seen_c:
+            with zipfile.ZipFile(V2_SRV, "r") as zsrv:
+                ug_key = next((n for n in zsrv.namelist() if n.lower() == "undergrowth.cfg"), None)
+                if ug_key:
+                    ug_raw = zsrv.read(ug_key).decode("latin1").replace("slovenia_golovec_v2", level_id).encode("latin1")
+                    zout.writestr("Undergrowth.cfg", ug_raw)
 
     # Info/*.desc, loadmap.png, menumaps, and UTF-16LE localization
     mode_label = "Breakthrough" if is_breakthrough else "Conquest"
@@ -988,20 +1229,18 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
 	<music> common/sound/menu/music/a_snipers_war.ogg </music>
 	<modes>
 		<mode type="gpm_cq">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">{mode_label} - Golovec &amp; Ljubljanica</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">{mode_label} - Golovec &amp; Ljubljanica</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">{mode_label} - Golovec &amp; Ljubljanica</maptype>
+			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">{mode_label} - Golovec and Ljubljanica</maptype>
+			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">{mode_label} - Golovec and Ljubljanica</maptype>
+			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">{mode_label} - Golovec and Ljubljanica</maptype>
 		</mode>
 		<mode type="gpm_coop">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op {mode_label}: Partisans vs Axis</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op {mode_label}: Partisans vs Axis</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op {mode_label}: Partisans vs Axis</maptype>
+			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op {mode_label} Partisans vs Axis</maptype>
+			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op {mode_label} Partisans vs Axis</maptype>
+			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op {mode_label} Partisans vs Axis</maptype>
 		</mode>
-		<mode type="sp1">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer {mode_label}: Partisans vs Axis</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer {mode_label}: Partisans vs Axis</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer {mode_label}: Partisans vs Axis</maptype>
-		</mode>
+		<mode type="sp1"></mode>
+		<mode type="sp2"></mode>
+		<mode type="sp3"></mode>
 	</modes>
 </map>
 """
@@ -1028,9 +1267,9 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
     cp_hq = f"CP_64_{level_id}_partisan_hq"
     cp_zad = f"CP_64_{level_id}_zadvor"
     cp_br = f"CP_64_{level_id}_zadvor_bridge"
-    cp_vev = f"CP_64_{level_id}_vevce_mill"
-    cp_grad = f"CP_64_{level_id}_grad_fuzine"
-    cp_ax = f"CP_64_{level_id}_axis_hq"
+    cp_vev = f"CP_64_{level_id}_vevce_east"
+    cp_mill = f"CP_64_{level_id}_papirnica_vevce"
+    cp_north = f"CP_64_{level_id}_vevce_north"
 
     if is_breakthrough:
         mapdata_src = f'''# -*- coding: utf-8 -*-
@@ -1071,13 +1310,13 @@ push_chain = [
     plugin(
         push,
         source="{cp_br}",
-        target="{cp_vev}, {cp_grad}",
+        target="{cp_vev}, {cp_mill}",
         attacker=1,
     ),
     plugin(
         push,
-        source="{cp_vev}, {cp_grad}",
-        target="{cp_ax}",
+        source="{cp_vev}, {cp_mill}",
+        target="{cp_north}",
         attacker=1,
     ),
 ]
@@ -1170,9 +1409,10 @@ sp3 = gpm_coop
 
 
 def main():
-    print("Indexing FH2 + BF2 mounted server templates...")
+    print("Indexing FH2 + BF2 mounted server templates & client staticmeshes...")
     templates, incs = find_mounted_template_names()
-    print(f"Indexed {len(templates)} templates and {len(incs)} .inc files")
+    client_meshes = find_client_staticmeshes()
+    print(f"Indexed {len(templates)} templates, {len(client_meshes)} client staticmeshes, and {len(incs)} .inc files")
 
     with zipfile.ZipFile(V2_SRV, "r") as z:
         v2_data = {
@@ -1185,41 +1425,41 @@ def main():
     variants = [
         {
             "level_id": "slovenia_golovec_ww2",
-            "display_name": "Ljubljana, May 1945: Breakthrough at Golovec (Pre-Dawn)",
+            "display_name": "Ljubljana 1945 - Golovec Pre-Dawn",
             "briefing": (
                 "May 7-9, 1945, 03:30 AM, southeastern Ljubljana. Units of the 7th Slovenian Corps "
                 "(Gubceva and Levstikova brigades) and the 29th Herzegovinian Division launch the final "
-                "pre-dawn breakthrough from Golovec Ridge against the fortified Zica barbed-wire and "
-                "bunker ring held by the Axis Ljubljana rearguard (Wehrmacht/SS-Police). Breach the "
-                "Zadvor bunkers, storm Papirnica Vevce and Grad Fuzine, and sever the northern retreat "
-                "across the Ljubljanica bridges."
+                "pre-dawn breakthrough from Golovec and Dobrunje Ridge against the fortified Zica "
+                "barbed-wire and bunker ring held by the Axis Ljubljana rearguard (Wehrmacht/SS-Police). "
+                "Breach the Zadvor bunkers, storm Papirnica Vevce paper mill and Vevce East, and sever "
+                "the northern retreat across the Ljubljanica bridges toward Papirniski trg."
             ),
             "banner_title": "LJUBLJANA, MAY 1945: BREAKTHROUGH AT GOLOVEC",
             "banner_sub": "May 9, 1945 (03:30 AM Pre-Dawn)  |  7th Slovenian Corps & 29th Div.  vs  Axis Rearguard",
-            "banner_legend": "PARTISANS: 1 Flag (Golovec HQ, higher tickets)   |   AXIS: 5 Fortified Flags (Zica Bunkers & Bridges)",
+            "banner_legend": "PARTISANS: 1 Flag (Golovec HQ, higher tickets)   |   AXIS: 5 Fortified Flags (Zadvor, Papirnica Vevce & Bridges)",
             "is_predawn": True,
             "is_breakthrough": True,
         },
         {
             "level_id": "slovenia_golovec_ww2_day",
-            "display_name": "Ljubljana, May 1945: Golovec & Ljubljanica (Daylight)",
+            "display_name": "Ljubljana 1945 - Golovec Daylight",
             "briefing": (
                 "May 8, 1945, daylight battle across southeastern Ljubljana. Yugoslav Partisan forces "
                 "(7th Slovenian Corps and 29th Herzegovinian Division) clash with the Axis Ljubljana "
                 "rearguard across the 30 km Zica barbed-wire and bunker perimeter spanning Golovec, "
-                "Zadvor, Papirnica Vevce, Grad Fuzine, and the three Ljubljanica bridges. "
-                "Balanced Head-On Conquest on authentic 1:1 GURS LiDAR terrain."
+                "Dobrunje, Sv. Urh, Zadvor, Papirnica Vevce, Papirniski trg, and the three Ljubljanica "
+                "bridges. Balanced Head-On Conquest on authentic 1:1 GURS LiDAR terrain."
             ),
             "banner_title": "LJUBLJANA, MAY 1945: GOLOVEC & LJUBLJANICA",
             "banner_sub": "May 8, 1945 (Daylight Conquest)  |  Yugoslav Partisans (NOVJ)  vs  Axis Rearguard",
-            "banner_legend": "BALANCED CONQUEST: Golovec HQ (NOVJ)  |  Zica Bunkers, Vevce, Grad Fuzine  |  Fuzine North Bank (Axis)",
+            "banner_legend": "BALANCED CONQUEST: Golovec - Dobrunje (NOVJ)  |  Zadvor & Papirnica Vevce  |  Vevce North Bank (Axis)",
             "is_predawn": False,
             "is_breakthrough": False,
         },
     ]
 
     for v in variants:
-        build_variant(v, templates, incs, v2_data)
+        build_variant(v, templates, client_meshes, incs, v2_data)
 
     launcher = "/media/ator/Tera/Bf2/launch_slovenia_ww2.sh"
     with open(launcher, "w") as f:
@@ -1227,9 +1467,12 @@ def main():
 set -euo pipefail
 export WINEPREFIX="${WINEPREFIX:-/media/ator/Tera/Bf2/wineprefix}"
 export TMPDIR="${TMPDIR:-/media/ator/Tera/Bf2/tmp}"
+export WINEDLLOVERRIDES="d3d9=n,b;dinput8=n,b"
+export DXVK_STATE_CACHE_PATH="/media/ator/Tera/Bf2/tmp/dxvk_cache"
+export DXVK_LOG_LEVEL=warn
 export WINEDEBUG=-all
 cd "/media/ator/Tera/Bf2/FH2_Standalone"
-exec wine BF2.exe +modPath mods/fh2 +menu 1 +fullscreen 0 +szx 1280 +szy 720 "$@"
+exec wine ForgottenHope2.exe +modPath mods/fh2 +menu 1 +restart 1 +playerName Subsubl +fullscreen 0 +szx 1280 +szy 720 "$@"
 """)
     os.chmod(launcher, 0o755)
     print(f"\nDONE! Built and deployed both May 1945 levels. Launcher: {launcher}")

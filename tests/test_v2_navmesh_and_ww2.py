@@ -38,6 +38,76 @@ WW2_LEVELS = [
 ]
 
 
+WW2_FORBIDDEN_TEMPLATES = {
+    # Fake Grad Fuzine Castle & weir
+    "chateaux",
+    "crete_castle_tower1",
+    "crete_castle_tower2",
+    "crete_castle_10m_gate",
+    "crete_castle_10m",
+    "dam_ironbridge_part2",
+    "chpowerstation",
+    # Modern vanilla BF2 buildings & streetlights
+    "office_building",
+    "ch_house_modern_01",
+    "ch_house_modern_01_v2",
+    "ch_house_modern_02",
+    "ch_house_modern_02_v2",
+    "ch_house_modern_03",
+    "constructhouse_01",
+    "constructhouse_01_v2",
+    "lrgfactorybuilding",
+    "midfactorybuilding",
+    "lrgstrgbuilding_01",
+    "lrgstrgbuilding_02",
+    "lrgstrgbuilding_03",
+    "lrgstrgbuilding_04",
+    "storage_shed",
+    "gatehouse",
+    "toolshed",
+    "lamp_post",
+    "cablepole",
+    "antennamast",
+}
+
+
+def _load_osm_building_centers() -> np.ndarray:
+    """Load real OSM building centroids & polygon vertices inside V2 D96/TM coordinates."""
+    import glob
+    from pyproj import Transformer
+
+    tf = Transformer.from_crs("EPSG:4326", "EPSG:3794", always_xy=True)
+    oe, on = 468678.0, 100466.0
+    nodes = {}
+    pts_out = []
+    seen = set()
+    for xp in sorted(glob.glob(os.path.join(WORKSPACE, ".osm_cache", "osm_*.xml"))):
+        root = ET.parse(xp).getroot()
+        for n in root.findall("node"):
+            nid = n.attrib["id"]
+            if nid not in nodes:
+                e, nn = tf.transform(float(n.attrib["lon"]), float(n.attrib["lat"]))
+                nodes[nid] = (e - oe, nn - on)
+        for w in root.findall("way"):
+            wid = w.attrib["id"]
+            if wid in seen:
+                continue
+            tags = {t.attrib["k"]: t.attrib["v"] for t in w.findall("tag")}
+            if "building" not in tags and tags.get("amenity") != "place_of_worship":
+                continue
+            seen.add(wid)
+            wpts = [nodes[nd.attrib["ref"]] for nd in w.findall("nd") if nd.attrib["ref"] in nodes]
+            if len(wpts) >= 3:
+                cx = sum(p[0] for p in wpts) / len(wpts)
+                cz = sum(p[1] for p in wpts) / len(wpts)
+                if abs(cx) <= 1020 and abs(cz) <= 1020:
+                    pts_out.append((cx, cz))
+                    # Include polygon vertices so sub-halls packed inside large industrial complexes match cleanly
+                    for px, pz in wpts:
+                        pts_out.append((px, pz))
+    return np.array(pts_out, dtype=np.float64)
+
+
 def _sample_height(hp: np.ndarray, wx: float, wz: float) -> float:
     c = int(round((wx + 1024.0) / 2.0))
     r = int(round((wz + 1024.0) / 2.0))
@@ -68,9 +138,9 @@ def test_binary_navmesh_headers_and_files(level_id: str):
         assert c0 == 5 and c1 >= 1000, f"{level_id} Infantry.clb invalid header ({c0}, {c1})"
 
         vu0, vu1 = struct.unpack_from("<II", veh_qtr, 0)
-        assert vu0 >= 1 and vu1 == 3, f"{level_id} Vehicle.qtr invalid header ({vu0}, {vu1})"
+        assert vu0 == 1 and vu1 == 3, f"{level_id} Vehicle.qtr expected 1 unified island v3, got ({vu0}, {vu1})"
         vc0, vc1 = struct.unpack_from("<II", veh_clb, 0)
-        assert vc0 == 5 and vc1 >= 1, f"{level_id} Vehicle.clb invalid header ({vc0}, {vc1})"
+        assert vc0 == 5 and vc1 >= 300, f"{level_id} Vehicle.clb invalid header ({vc0}, {vc1})"
 
         cell_m, nx, ny = struct.unpack_from("<fII", ahm, 0)
         assert cell_m == 16.0 and nx == 128 and ny == 128
@@ -80,6 +150,16 @@ def test_binary_navmesh_headers_and_files(level_id: str):
         ai_txt = z.read(names_lower["ai/ai.ai"]).decode("latin1")
         assert "ai.init 2" in ai_txt
 
+        gpo32_key = names_lower["gamemodes/gpm_coop/32/gameplayobjects.con"]
+        gpo32_txt = z.read(gpo32_key).decode("latin1")
+        cp_id_map = {}
+        for m in re.finditer(r"ObjectTemplate\.create\s+ControlPoint\s+(\S+)(.*?)(?=ObjectTemplate\.create|\Z)", gpo32_txt, re.S | re.I):
+            cp_n, blk = m.group(1), m.group(2)
+            idm = re.search(r"ObjectTemplate\.controlPointId\s+(\d+)", blk, re.I)
+            if idm:
+                cp_id_map[cp_n.lower()] = int(idm.group(1))
+        assert cp_id_map, f"{level_id} found no ControlPoint IDs in gpm_coop/32/GamePlayObjects.con"
+
         for mode in ("gpm_coop", "sp1"):
             for sz in ("16", "32", "64"):
                 sa_key = f"gamemodes/{mode}/{sz}/ai/strategicareas.ai"
@@ -87,6 +167,45 @@ def test_binary_navmesh_headers_and_files(level_id: str):
                 sa_txt = z.read(names_lower[sa_key]).decode("latin1")
                 assert "aiStrategicArea.createFromControlPoint" in sa_txt
                 assert "aiStrategicArea.addWayPoint" in sa_txt
+                for sm in re.finditer(r"aiStrategicArea\.createFromControlPoint\s+(\S+)\s+(\d+)", sa_txt, re.I):
+                    sname, sid = sm.group(1).lower(), int(sm.group(2))
+                    assert sname in cp_id_map, f"{level_id} SA references unknown CP {sm.group(1)}"
+                    assert sid == cp_id_map[sname], f"{level_id} SA {sm.group(1)} uses id {sid}, expected {cp_id_map[sname]}"
+                if level_id.startswith("slovenia_golovec_ww2"):
+                    assert "aiStrategicArea.layer 1" in sa_txt
+
+        if level_id.startswith("slovenia_golovec_ww2"):
+            gpo_coop = z.read(names_lower["gamemodes/gpm_coop/32/gameplayobjects.con"]).decode("latin1")
+            assert "run /AIFixes/aifixes.con" in gpo_coop
+            assert "ObjectTemplate.addTemplate flagpole" in gpo_coop
+            assert "ObjectTemplate.geometry flagpole" not in gpo_coop
+            cp_idx = gpo_coop.index("ObjectTemplate.create ControlPoint")
+            before_cp = gpo_coop[:cp_idx]
+            assert before_cp.lower().count("if v_arg1 == host") == before_cp.lower().count("endif"), (
+                f"{level_id} ControlPoint templates must be outside `if v_arg1 == host`"
+            )
+
+        if level_id.startswith("slovenia_golovec_ww2"):
+            for mode, sz in (("sp2", "32"), ("sp3", "64")):
+                assert f"gamemodes/{mode}/{sz}/gameplayobjects.con" in names_lower, f"{level_id} missing {mode}/{sz} GPO"
+                sa_key = f"gamemodes/{mode}/{sz}/ai/strategicareas.ai"
+                assert sa_key in names_lower, f"{level_id} missing {sa_key}"
+                sa_txt = z.read(names_lower[sa_key]).decode("latin1")
+                assert "aiStrategicArea.createFromControlPoint" in sa_txt
+                assert "aiStrategicArea.addWayPoint" in sa_txt
+                if level_id.startswith("slovenia_golovec_ww2"):
+                    assert "aiStrategicArea.layer 1" in sa_txt
+
+        if level_id.startswith("slovenia_golovec_ww2"):
+            gpo_coop = z.read(names_lower["gamemodes/gpm_coop/32/gameplayobjects.con"]).decode("latin1")
+            assert "run /AIFixes/aifixes.con" in gpo_coop
+            assert "ObjectTemplate.addTemplate flagpole" in gpo_coop
+            assert "ObjectTemplate.geometry flagpole" not in gpo_coop
+            cp_idx = gpo_coop.index("ObjectTemplate.create ControlPoint")
+            before_cp = gpo_coop[:cp_idx]
+            assert before_cp.lower().count("if v_arg1 == host") == before_cp.lower().count("endif"), (
+                f"{level_id} ControlPoint templates must be outside `if v_arg1 == host`"
+            )
 
 
 @pytest.mark.parametrize("level_id,expect_teams,expect_view,is_breakthrough", WW2_LEVELS)
@@ -99,15 +218,16 @@ def test_ww2_mapdata_and_push_logic(level_id: str, expect_teams: dict, expect_vi
     for required in ("kitlimits", "rifleNCO", "gpm_cq", "gpm_coop", "sp1", "sp2", "sp3"):
         assert required in assigned, f"{level_id}/mapdata.py missing `{required}`"
 
+    assert "grad_fuzine" not in src.lower(), f"{level_id}/mapdata.py still references off-map grad_fuzine"
     if is_breakthrough:
         assert "push_chain" in assigned
         assert "attacker=1" in src
         for target_cp in (
             f"CP_64_{level_id}_zadvor",
             f"CP_64_{level_id}_zadvor_bridge",
-            f"CP_64_{level_id}_vevce_mill",
-            f"CP_64_{level_id}_grad_fuzine",
-            f"CP_64_{level_id}_axis_hq",
+            f"CP_64_{level_id}_vevce_east",
+            f"CP_64_{level_id}_papirnica_vevce",
+            f"CP_64_{level_id}_vevce_north",
         ):
             assert f'target="' in src and target_cp in src
         assert "ticketLoss2=9999" in src
@@ -123,30 +243,72 @@ def test_ww2_gameplay_statics_pickups_and_sky(level_id: str, expect_teams: dict,
         init_t = z.read("Init.con").decode("latin1")
         tmp_t = z.read("tmp.con").decode("latin1")
         so_t = z.read("StaticObjects.con").decode("latin1")
-        gpo_t = z.read("GameplayObjects.con").decode("latin1")
+        gpo_t = z.read("GameModes/gpm_coop/32/GamePlayObjects.con").decode("latin1")
         sky_t = z.read("Sky.con").decode("latin1")
-        sa_t = z.read("AI/StrategicAreas.ai").decode("latin1")
+        sa_t = z.read("GameModes/gpm_coop/32/AI/StrategicAreas.ai").decode("latin1")
 
     assert f"GameLogic.MaximumLevelViewDistance {expect_view}" in init_t
     kits = re.findall(r'gameLogic\.setKit\s+\d\s+\d\s+"([^"]+)"\s+"([^"]+)"', init_t)
     assert len(kits) == 14
 
-    # Ensure zero stale hardcoded references to slovenia_golovec_v2 remain in any text config
+    # Ensure zero stale hardcoded references to slovenia_golovec_v2 or off-map grad_fuzine remain
+    assert "grad_fuzine" not in gpo_t.lower(), f"{level_id} GPO still references grad_fuzine"
+    assert "grad_fuzine" not in sa_t.lower(), f"{level_id} StrategicAreas still references grad_fuzine"
     with zipfile.ZipFile(srv_zip, "r") as z:
         for name in z.namelist():
             if name.lower().endswith((".con", ".ai", ".cfg", ".tai")):
                 txt = z.read(name).decode("latin1", errors="ignore")
                 assert "slovenia_golovec_v2" not in txt.lower(), f"{level_id}/{name} still references slovenia_golovec_v2"
 
-    # Verify Zica fortifications and authentic Grad Fuzine castle complex (no oversized dam truss)
+    # Verify authentic WWII European FH2 buildings + Zica fortifications, and ZERO modern/fake castle pieces
     statics = set(re.findall(r"Object\.create\s+(\S+)", so_t))
     for req in (
         "fh_eu_bunker1", "bunkerbox", "barbedfence2", "barbedfence3",
         "common_minesignal_german", "hedgehog", "dragonteeth_1a", "sandbg_6m",
-        "chateaux", "crete_castle_tower1", "crete_castle_tower2", "crete_castle_10m_gate",
+        "eu_church1", "horgne_church", "factory_001_cls", "indst_chimney",
+        "fh_cablepole_1arm",
     ):
         assert req in statics, f"{level_id} missing `{req}`"
-    assert "dam_ironbridge_part2" not in statics, f"{level_id} still contains oversized dam_ironbridge_part2"
+    assert any(s.startswith("village_house_") for s in statics), f"{level_id} missing village_house_* WWII buildings"
+    assert any(s.startswith("ru_village_house_") for s in statics), f"{level_id} missing ru_village_house_* WWII buildings"
+    assert any(s.startswith("barn_") for s in statics), f"{level_id} missing barn_* WWII buildings"
+
+    forbidden_found = sorted(s for s in statics if s.lower() in WW2_FORBIDDEN_TEMPLATES)
+    assert not forbidden_found, f"{level_id} still contains forbidden modern/fake templates: {forbidden_found}"
+
+    # Verify all WWII OSM buildings are grounded on dry terrain and aligned to real OSM footprints
+    import math
+    import sys
+    sys.path.insert(0, os.path.join(WORKSPACE, "scripts"))
+    from ww2_osm_buildings import WW2_CATALOG
+
+    osm_pts = _load_osm_building_centers()
+    ww2_bldg_count = 0
+    osm_dists = []
+    for m in re.finditer(
+        r"Object\.create\s+(\S+)\s*\r?\nObject\.absolutePosition\s+([-\d.]+)/([-\d.]+)/([-\d.]+)\s*\r?\nObject\.rotation\s+([-\d.]+)",
+        so_t,
+    ):
+        tpl, xs, ys, zs, yaws = m.groups()
+        tl = tpl.lower()
+        if tl not in WW2_CATALOG:
+            continue
+        ww2_bldg_count += 1
+        spec = WW2_CATALOG[tl]
+        ox, oy, oz, yaw = float(xs), float(ys), float(zs), float(yaws)
+        rad = math.radians(yaw)
+        cx = ox + (spec.ctr_x * math.cos(rad) + spec.ctr_z * math.sin(rad))
+        cz = oz + (-spec.ctr_x * math.sin(rad) + spec.ctr_z * math.cos(rad))
+        th = _sample_height(hp, cx, cz)
+        assert th >= 269.85, f"{level_id} building {tpl} on wet/low ground ({cx:.1f},{cz:.1f}): th={th:.2f}m"
+        assert abs(oy - th) <= 2.5, f"{level_id} building {tpl} poorly grounded ({cx:.1f},{cz:.1f}): oy={oy:.2f}, th={th:.2f}"
+        d2 = (osm_pts[:, 0] - cx) ** 2 + (osm_pts[:, 1] - cz) ** 2
+        d_min = float(math.sqrt(d2.min()))
+        osm_dists.append(d_min)
+        assert d_min <= 45.0, f"{level_id} building {tpl} at ({cx:.1f},{cz:.1f}) too far from OSM ({d_min:.1f}m)"
+
+    assert ww2_bldg_count >= 700, f"{level_id} expected >= 700 WWII buildings, got {ww2_bldg_count}"
+    assert float(np.median(osm_dists)) <= 4.0, f"{level_id} median building-to-OSM dist too high: {np.median(osm_dists):.2f}m"
 
     # Verify all sandbg_6m sandbags are grounded flush (|y - terr_y| <= 0.35m)
     for m in re.finditer(r"Object\.create\s+sandbg_6m\s*\nObject\.absolutePosition\s+([-\d.]+)/([-\d.]+)/([-\d.]+)", so_t):
@@ -191,12 +353,34 @@ def test_ww2_gameplay_statics_pickups_and_sky(level_id: str, expect_teams: dict,
 def test_ww2_custom_flags_and_info_assets(level_id: str, expect_teams: dict, expect_view: str, is_breakthrough: bool):
     lvl_dir = os.path.join(LEVELS_DIR, level_id)
     desc_path = os.path.join(lvl_dir, "info", f"{level_id}.desc")
-    ET.parse(desc_path)
+    assert "grad fuzine" not in open(desc_path, "r").read().lower(), f"{level_id}.desc still mentions Grad Fuzine"
+    tree = ET.parse(desc_path)
+    root = tree.getroot()
+    name_txt = (root.findtext("name") or "").strip()
+    assert re.fullmatch(r"[A-Za-z0-9 -]+", name_txt), f"{level_id}.desc <name> has unsafe chars: {name_txt!r}"
+    mode_types = {m.attrib.get("type") for m in root.findall("./modes/mode")}
+    for required_mode in ("gpm_cq", "gpm_coop", "sp1", "sp2", "sp3"):
+        assert required_mode in mode_types, f"{level_id}.desc missing mode {required_mode}"
 
     assert os.path.isfile(os.path.join(lvl_dir, "info", "loadmap.png"))
     for mode in ("gpm_cq", "gpm_coop", "sp1"):
         for sz in ("16", "32", "64"):
             assert os.path.isfile(os.path.join(lvl_dir, "info", f"{mode}_{sz}_menumap.png"))
+
+    with zipfile.ZipFile(os.path.join(lvl_dir, "server.zip"), "r") as z:
+        for n in z.namelist():
+            assert b"slovenia_golovec_v2" not in z.read(n).lower(), f"{level_id}/server.zip stale v2 ref in {n}"
+
+    with zipfile.ZipFile(os.path.join(lvl_dir, "client.zip"), "r") as z:
+        cli_names_lower = set()
+        for n in z.namelist():
+            nl = n.lower().replace("\\", "/")
+            cli_names_lower.add(nl)
+            assert not nl.endswith(".con"), f"{level_id}/client.zip must not contain server script {n}"
+            assert not nl.startswith("gamemodes/"), f"{level_id}/client.zip must not shadow GameModes ({n})"
+            assert nl != "tmp.con", f"{level_id}/client.zip must not shadow tmp.con"
+            assert b"slovenia_golovec_v2" not in z.read(n).lower(), f"{level_id}/client.zip stale v2 ref in {n}"
+        assert "undergrowth.cfg" in cli_names_lower, f"{level_id}/client.zip missing Undergrowth.cfg"
 
     with zipfile.ZipFile(os.path.join(lvl_dir, "custom_client.zip"), "r") as z:
         for fn in ("staticobjects/common/textures/flag4_c.dds", "staticobjects/common/textures/flag2_c.dds"):
@@ -242,7 +426,7 @@ def test_ww2_live_fh2_archive_templates_and_localization(level_id: str, expect_t
         init_t = z.read("Init.con").decode("latin1")
         tmp_t = z.read("tmp.con").decode("latin1")
         so_t = z.read("StaticObjects.con").decode("latin1")
-        gpo_t = z.read("GameplayObjects.con").decode("latin1")
+        gpo_t = z.read("GameModes/gpm_coop/32/GamePlayObjects.con").decode("latin1")
 
     for k, s in re.findall(r'gameLogic\.setKit\s+\d\s+\d\s+"([^"]+)"\s+"([^"]+)"', init_t):
         assert k.lower() in all_tpls and s.lower() in all_tpls
@@ -250,6 +434,25 @@ def test_ww2_live_fh2_archive_templates_and_localization(level_id: str, expect_t
         assert inc.lower() in all_files, f"Missing .inc: {inc}"
     for tpl in set(re.findall(r"Object\.create\s+(\S+)", so_t)):
         assert tpl.lower() in all_tpls, f"Missing static: {tpl}"
+
+    # Verify every static also has a client .staticmesh in FH2/BF2 client archives
+    cli_meshes = set()
+    for fn in sorted(os.listdir(FH2_MOD)):
+        if fn.startswith("objects_statics_client") and fn.endswith(".zip"):
+            with zipfile.ZipFile(os.path.join(FH2_MOD, fn), "r") as zc:
+                for n in zc.namelist():
+                    nl = n.lower().replace("\\", "/")
+                    if nl.endswith(".staticmesh"):
+                        cli_meshes.add(os.path.basename(nl)[:-11])
+    bf2_cli = os.path.join(BF2_MOD, "Objects_client.zip")
+    if os.path.isfile(bf2_cli):
+        with zipfile.ZipFile(bf2_cli, "r") as zc:
+            for n in zc.namelist():
+                nl = n.lower().replace("\\", "/")
+                if nl.endswith(".staticmesh"):
+                    cli_meshes.add(os.path.basename(nl)[:-11])
+    for tpl in set(re.findall(r"Object\.create\s+(\S+)", so_t)):
+        assert tpl.lower() in cli_meshes, f"Missing client .staticmesh for static: {tpl}"
     for tpl in set(re.findall(r"ObjectTemplate\.setObjectTemplate\s+\d\s+(\S+)", gpo_t)):
         assert tpl.lower() in all_tpls, f"Missing vehicle/pickup: {tpl}"
 

@@ -36,13 +36,13 @@ push_chain = [
     plugin(
         push,
         source="CP_64_slovenia_golovec_ww2_zadvor_bridge",
-        target="CP_64_slovenia_golovec_ww2_vevce_mill, CP_64_slovenia_golovec_ww2_grad_fuzine",
+        target="CP_64_slovenia_golovec_ww2_vevce_east, CP_64_slovenia_golovec_ww2_papirnica_vevce",
         attacker=1,
     ),
     plugin(
         push,
-        source="CP_64_slovenia_golovec_ww2_vevce_mill, CP_64_slovenia_golovec_ww2_grad_fuzine",
-        target="CP_64_slovenia_golovec_ww2_axis_hq",
+        source="CP_64_slovenia_golovec_ww2_vevce_east, CP_64_slovenia_golovec_ww2_papirnica_vevce",
+        target="CP_64_slovenia_golovec_ww2_vevce_north",
         attacker=1,
     ),
 ]

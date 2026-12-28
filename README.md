@@ -31,10 +31,6 @@ Designed for **maximum immersion and authentic physics** while remaining **100% 
 | :---: | :---: |
 | ![May 1945 Zica Fortifications and Navmesh Overview](docs/screenshots/ww2_zica_navmesh_overview.png) | ![Custom Partisan and Wehrmacht Balkenkreuz Flags](docs/screenshots/ww2_faction_flags.png) |
 
-| Grad Fužine Castle FPView — Bridge Approach (+1.75 m) | Grad Fužine Castle FPView — Courtyard Looking Back |
-| :---: | :---: |
-| ![Grad Fuzine Castle FPView Approach](docs/screenshots/fp_castle_approach.png) | ![Grad Fuzine Castle FPView Courtyard](docs/screenshots/fp_castle_courtyard.png) |
-
 ---
 
 ## 🗺️ Map Overview
@@ -162,15 +158,15 @@ pytest -v
 
 ---
 
-## 🤖 Binary Bot Navmesh (`slovenia_golovec_v2` & `slovenia_golovec_ww2`)
+## 🤖 Binary Bot Navmesh (`slovenia_golovec_v2` & `slovenia_golovec_ww2*`)
 
-Both 1:1 2 km levels ship with **compiled official BF2 Editor binary bot navmeshes** (`.qtr`, `.clb`, `.ahm`) generated from `scripts/export_v2_navmesh_obj.py` -> `NavMesh.exe` -> `BF2Editor.exe +runConFileAndClose "saveQuadNoP4"`:
+All 1:1 2 km levels ship with **compiled official BF2 Editor binary bot navmeshes** (`.qtr`, `.clb`, `.ahm`) generated from `scripts/export_v2_navmesh_obj.py` -> `NavMesh.exe` -> `BF2Editor.exe +runConFileAndClose "saveQuadNoP4"`:
 
-- **Unified Single-Island Topology:** All 3 Ljubljanica bridge decks (`Fuzine_Castle_Bridge`, `Vevce_Bridge`, `Zadvor_Vevce_South_Bridge`) are vertex-welded to dry bank terrain vertices with upward (`+Y`) normals so bots pathfind continuously across the river.
-- **`AIPathFinding/Infantry.qtr` (`8.27 MB`, `1` unified island, version `3`)** & **`Infantry.clb` (`1.03 MB`, `4,127` clusters)**
-- **`AIPathFinding/Vehicle.qtr` (`4.27 MB`, version `3`)** & **`Vehicle.clb` (`441 KB`)**
-- **`AIPathFinding/AerialHeighMap.ahm` (`32.8 KB`, `128×128 @ 16 m = 2048 m`)**
-- Stock-format `ai/AI.ai` and `GameModes/{gpm_coop,sp1}/{16,32,64}/ai/StrategicAreas.ai` with bridge waypoints.
+- **Unified Single-Island Topology:** All 3 Ljubljanica bridge decks (`Papirnica Vevče Mill Bridge`, `Vevče Main Bridge`, `Zadvor South Crossing`) are vertex-welded to dry bank terrain vertices with upward (`+Y`) normals and manifold boundary stitching (`non_manifold=0`) so bots pathfind continuously across the river.
+- **`AIPathFinding/Infantry.qtr` (`1` unified island, version `3`)** & **`Infantry.clb` (`4,154` clusters)**
+- **`AIPathFinding/Vehicle.qtr` (`1` unified island, version `3`)** & **`Vehicle.clb` (`1,005` clusters)**
+- **`AIPathFinding/AerialHeighMap.ahm` (`128×128 @ 16 m = 2048 m`)**
+- Stock-format `AI/AI.ai` and `GameModes/{gpm_coop,sp1,sp2,sp3}/*/AI/StrategicAreas.ai` matching exact `controlPointId` values (`1..6`) with bridge waypoints.
 
 ---
 
@@ -180,19 +176,24 @@ Two historical **May 7–9, 1945** conversions built for **Forgotten Hope 2 (`fh
 
 1. **`slovenia_golovec_ww2`** — **Pre-Dawn Asymmetric Breakthrough (May 9, 1945 — 03:30 AM)**
    - Cool twilight lighting and low Ljubljanica river mist (`fogStartEndAndBase 30/420/1/0.72`, `viewDist 460`).
-   - Axis starts holding **5 of 6 flags** along the *Žica* bunker belt; Partisans start with **only Golovec Ridge** (higher ticket pool & faster AI waves).
+   - Axis starts holding **5 of 6 flags** along the *Žica* bunker belt; Partisans start with **only Golovec - Dobrunje Ridge** (higher ticket pool & faster AI waves).
 2. **`slovenia_golovec_ww2_day`** — **Daylight Head-On Conquest (May 8, 1945)**
    - Crisp May daylight (`viewDist 950`) with balanced ownership (`1` HQ each, `4` neutral strongpoints).
 
-- **Historical *Žica* Fortifications (844 statics total):** Concrete bunkers (`fh_eu_bunker1`, `bunkerbox`), continuous segmented barbed-wire line (`barbedfence2`, `barbedfence3`) with assault gaps, German mine warning signs (`common_minesignal_german`), Czech hedgehogs (`hedgehog`), dragon's teeth (`dragonteeth_1a`), and sandbag parapets (`sandbg_6m`).
+- **1,295 Authentic Non-Snow WWII European Buildings (Zero Modern/Fake Assets):** Generated directly from real `.osm_cache/osm_*.xml` footprints + 0.5 m GURS `ndmp/nDMP_*.tif` heights via `scripts/ww2_osm_buildings.py` (1.60 m median alignment to OSM, `p90 = 2.98 m`), using 72 server+client verified FH2 templates (`village_house_*`, `ru_village_house_*`, `townhouse*`, `barn_*`, `factory_001_cls`, `indst_chimney`, `fh_cablepole_1arm`). Removes off-map *Grad Fužine* placeholders (real Grad Fužine lies ~2.7 km west) and 100% of modern vanilla BF2 buildings.
+  - **Real Historic Churches:** **Sv. Urh** (`eu_church1` at `-852.5, -891.4`) and **Kapela sv. Mihaela** (`horgne_church` at `+388.3, -825.8`).
+  - **Papirnica Vevče Complex:** 27 industrial mill halls, 2 brick chimneys, and 3 tanks packed strictly inside the real OSM industrial footprints.
+  - **Overgrowth Cleanup:** 1,047 overlapping trees pruned from `OvergrowthCollision.con` so roofs stay clear.
+- **Historical *Žica* Fortifications:** Concrete bunkers (`fh_eu_bunker1`, `bunkerbox`), continuous segmented barbed-wire line (`barbedfence2`, `barbedfence3`) with assault gaps, German mine warning signs (`common_minesignal_german`), Czech hedgehogs (`hedgehog`), dragon's teeth (`dragonteeth_1a`), and grounded sandbag parapets (`sandbg_6m`).
 - **Infantry-First May 1945 Force Mix:**
   - **Team 1 — Yugoslav Partisans / JA (NOVJ):** `RE` kits (Mosin-Nagant M91/30, PPSh-41 drum, DP-28, M38 + satchels, PPS-43 + captured Panzerfaust, NCO) + `m3a1_stuart` (1 light tank), `universalcarrier_bren`, `ba_64m`, `willysmb_us`, `studebaker_us6`, `maxim_mg_sandbag`, `zis3_static`, `3inchmortar`, and `sturmboot39` river boats.
-  - **Team 2 — Axis Ljubljana Rearguard (Wehrmacht / SS-Police):** `GW` kits (Kar98k, MP40, MG42, Tellermine 43, Panzerfaust 60m, NCO) + `hetzer_1945` (1 light tank destroyer), `sdkfz251_d`, `kubelwagen`, `bmw_r75`, `opelblitz_flak38`, `mg42_lafette`, `mg42_bipod`, `pak40_static`, `flakvierling38`, `81mm_mortar_m1` battery at Grad Fužine, and `sturmboot39` river boats.
-- **FH2 `mapdata.py` Push Logic & Kit Limits:** Sequential sector-lock Push chain on `slovenia_golovec_ww2` (`Golovec HQ → Zadvor Žica Line → Zadvor Bridge → Papirnica Vevče / Grad Fužine → Axis HQ`, `attacker=1`), `ticketLoss`, `NCOrifleData`, and balanced Conquest kit limits on `slovenia_golovec_ww2_day`.
+  - **Team 2 — Axis Ljubljana Rearguard (Wehrmacht / SS-Police):** `GW` kits (Kar98k, MP40, MG42, Tellermine 43, Panzerfaust 60m, NCO) + `hetzer_1945` (1 light tank destroyer), `sdkfz251_d`, `kubelwagen`, `bmw_r75`, `opelblitz_flak38`, `mg42_lafette`, `mg42_bipod`, `pak40_static`, `flakvierling38`, `81mm_mortar_m1` battery at Papirnica Vevče, and `sturmboot39` river boats.
+- **FH2 `mapdata.py` Push Logic & Kit Limits:** Sequential sector-lock Push chain on `slovenia_golovec_ww2` (`Golovec - Dobrunje HQ → Zadvor Žica Line → Zadvor South Crossing → Vevče East / Papirnica Vevče → Vevče North Bank`, `attacker=1`), `ticketLoss`, `NCOrifleData`, and balanced Conquest kit limits on `slovenia_golovec_ww2_day`.
 - **WWII Weapon Pickup Crates (10 verified FH2 kits):** Partisan/Allied-aid (`BW_PickUpSupportBrenMK2`, `BW_PickUpAssaultStenMK2`, `BW_PickUpAntitankPiat`, `RE_PickUpAssaultPPSh41`, `RE_PickUpSniper`) vs Axis (`GW_PickUpAssaultStG44`, `GW_PickUpAssaultG43`, `GE_PickUpMG42Lafette`, `GW_PickUpPanzerfaust60m`, `GW_PickUpSniperK98Late`).
-- **Custom Flags & Localization:** Per-level Partisan tricolor w/ gold-outlined red star vs clean Wehrmacht Balkenkreuz banner (no swastika), UTF-16LE BOM `.utxt` files with historical May 1945 Slovenian/English names: *Golovec Ridge (Štab NOVJ)*, *Zadvor Žica Bunker Line*, *Zadvor Bridge*, *Papirnica Vevče Strongpoint*, *Grad Fužine (Axis Command & Mortar Battery)*, *Fužine North Bank*.
-- **Automated Verification (`tests/test_v2_navmesh_and_ww2.py`):** Verifies binary navmesh headers, `mapdata.py` AST & push targets, pickup crate loaders, dry grounded coordinates, valid XML `.desc`, custom DDS flags, and live FH2 archive template checks.
-- **Gamemodes:** `gpm_cq`, `gpm_coop`, and `sp1` (16 / 32 / 64 players) with compiled unified 1-island binary bot navmeshes.
+- **Custom Flags & Localization:** Per-level Partisan tricolor w/ gold-outlined red star vs clean Wehrmacht Balkenkreuz banner (no swastika), UTF-16LE BOM `.utxt` files with true May 1945 Slovenian/English names inside the 2 km × 2 km map: *Golovec - Dobrunje Ridge (Štab NOVJ)*, *Zadvor Žica Bunker Line*, *Zadvor South Crossing*, *Vevče East Strongpoint*, *Papirnica Vevče (Paper Mill & Axis Command)*, *Vevče North Bank (Papirniški trg)*.
+- **Automated Verification (`tests/test_v2_navmesh_and_ww2.py`):** Verifies unified 1-island binary navmeshes, `mapdata.py` AST & push targets, zero modern/fake templates, OSM building alignment & dry grounding, pickup crate loaders, valid XML `.desc`, clean client-only `client.zip` (with patched `terraindata.raw`), custom DDS flags, and live FH2 server+client archive checks (**236 passed**).
+- **Gamemodes:** `gpm_cq`, `gpm_coop`, and `sp1` (16 / 32 / 64 players) plus `sp2`/`sp3` with compiled unified 1-island binary bot navmeshes.
+- **Verified Live:** Tested in `fh2_w32ded.exe` (45s clean run per variant) and played live in `ForgottenHope2.exe` + DXVK v2.4.1.
 
 ### Launching the WWII Maps
 

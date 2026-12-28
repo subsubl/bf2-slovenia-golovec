@@ -96,48 +96,62 @@ def build_navmesh_obj(
             faces.append((v00, v11, v10))
 
     # Add explicit walkable/drivable bridge deck strips across all 3 Ljubljanica bridges,
-    # topologically stitched to the nearest unblocked terrain vertices on both banks so
-    # bots can pathfind continuously across the river (single unified navmesh island).
-    def find_nearest_dry_vertex(wx: float, wz: float) -> tuple[int, int, int]:
-        c_est = int(round((wx + 1024.0) / cell_m))
-        r_est = int(round((wz + 1024.0) / cell_m))
-        best = None
-        for dr in range(-6, 7):
-            for dc in range(-6, 7):
-                rr, cc = r_est + dr, c_est + dc
-                if 0 <= rr < ny_g and 0 <= cc < nx_g and v_idx[rr, cc] >= 0:
-                    d2 = (xs[cc] - wx) ** 2 + (ys[rr] - wz) ** 2
-                    if best is None or d2 < best[0]:
-                        best = (d2, int(v_idx[rr, cc]), rr, cc)
-        if best is None:
-            raise RuntimeError(f"No dry navmesh vertex near ({wx:.1f}, {wz:.1f})")
-        return best[1], best[2], best[3]
+    # stitched strictly to unused riverbank BOUNDARY edges (100% manifold, 0 non-manifold edges)
+    # with strictly upward (+Y) triangle normals so BF2Editor outputs 1 clean island.
+    from collections import defaultdict
+    terrain_edge_counts = defaultdict(int)
+    for a, b, c in faces:
+        for u, v in ((a, b), (b, c), (c, a)):
+            terrain_edge_counts[(min(u, v), max(u, v))] += 1
+    boundary_edges = [e for e, cnt in terrain_edge_counts.items() if cnt == 1]
+    used_boundary_edges = set()
+
+    def _add_face_up(a: int, b: int, c: int):
+        if len({a, b, c}) != 3:
+            return
+        ax, _, az = verts[a - 1]
+        bx, _, bz = verts[b - 1]
+        cx, _, cz = verts[c - 1]
+        # Y component of (b - a) x (c - a)
+        ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+        if ny < 0.0:
+            faces.append((a, c, b))
+        elif ny > 0.0:
+            faces.append((a, b, c))
 
     for bname, bcx, bcz, byaw, by_road, b_half, b_hw in LJUBLJANICA_BRIDGES:
         rad = math.radians(byaw)
         ux, uz = math.sin(rad), math.cos(rad)
         vx, vz = math.cos(rad), -math.sin(rad)
 
-        # Find true dry bank terrain anchor vertices on both sides (-end and +end)
-        # Step outward from b_half until we find distinct dry vertices on each bank
-        def bank_pair(sign: float):
-            for extra in (4.0, 8.0, 12.0, 18.0, 26.0):
-                cx = bcx + sign * (b_half + extra) * ux
-                cz = bcz + sign * (b_half + extra) * uz
-                vl, rl, cl = find_nearest_dry_vertex(cx - b_hw * vx, cz - b_hw * vz)
-                vr, rr, cr = find_nearest_dry_vertex(cx + b_hw * vx, cz + b_hw * vz)
-                if vl != vr:
-                    return vl, vr
-            cx = bcx + sign * (b_half + 12.0) * ux
-            cz = bcz + sign * (b_half + 12.0) * uz
-            vl, _, _ = find_nearest_dry_vertex(cx - b_hw * vx, cz - b_hw * vz)
-            vr, _, _ = find_nearest_dry_vertex(cx + b_hw * vx, cz + b_hw * vz)
-            return vl, vr
+        def pick_boundary_edge(sign: float) -> tuple[int, int]:
+            tx = bcx + sign * (b_half + 6.0) * ux
+            tz = bcz + sign * (b_half + 6.0) * uz
+            best = None
+            for e in boundary_edges:
+                if e in used_boundary_edges:
+                    continue
+                u, v = e
+                ux1, _, uz1 = verts[u - 1]
+                vx1, _, vz1 = verts[v - 1]
+                mx, mz = 0.5 * (ux1 + vx1), 0.5 * (uz1 + vz1)
+                d2 = (mx - tx) ** 2 + (mz - tz) ** 2
+                if best is None or d2 < best[0]:
+                    best = (d2, e)
+            if best is None:
+                raise RuntimeError(f"No unused boundary edge near ({tx:.1f}, {tz:.1f}) for {bname}")
+            e = best[1]
+            used_boundary_edges.add(e)
+            u, v = e
+            ux1, _, uz1 = verts[u - 1]
+            vx1, _, vz1 = verts[v - 1]
+            dot = (vx1 - ux1) * vx + (vz1 - uz1) * vz
+            return (u, v) if dot >= 0.0 else (v, u)
 
-        v0_l, v0_r = bank_pair(-1.0)
-        v1_l, v1_r = bank_pair(+1.0)
+        v0_l, v0_r = pick_boundary_edge(-1.0)
+        v1_l, v1_r = pick_boundary_edge(+1.0)
 
-        # Deck segment endpoints (at +/- b_half), connected to bank anchor vertices
+        # Deck segment endpoints (at +/- b_half), connected to bank boundary edges
         n_seg = 6
         ring = [(v0_l, v0_r)]
         for i in range(n_seg + 1):
@@ -154,14 +168,16 @@ def build_navmesh_obj(
         for i in range(len(ring) - 1):
             a0, b0 = ring[i]
             a1, b1 = ring[i + 1]
-            # u x v = (0, -1, 0), so (a0, b1, a1) and (a0, b0, b1) yield upward (+Y) normals
-            if len({a0, b1, a1}) == 3:
-                faces.append((a0, b1, a1))
-            if len({a0, b0, b1}) == 3:
-                faces.append((a0, b0, b1))
+            _add_face_up(a0, b1, a1)
+            _add_face_up(a0, b0, b1)
 
-    # Keep only the single largest connected component so BF2Editor outputs 1 clean island
-    parent = {}
+    # Keep only the single largest EDGE-connected component (BF2 AIDLL requires numIslands < 2)
+    from collections import defaultdict
+    edge_to_faces = defaultdict(list)
+    for fi, (a, b, c) in enumerate(faces):
+        for u, v in ((a, b), (b, c), (c, a)):
+            edge_to_faces[(min(u, v), max(u, v))].append(fi)
+    parent = list(range(len(faces)))
     def _find(x: int) -> int:
         while parent[x] != x:
             parent[x] = parent[parent[x]]
@@ -171,18 +187,16 @@ def build_navmesh_obj(
         ra, rb = _find(a), _find(b)
         if ra != rb:
             parent[ra] = rb
-    for a, b, c in faces:
-        parent.setdefault(a, a)
-        parent.setdefault(b, b)
-        parent.setdefault(c, c)
-        _union(a, b)
-        _union(b, c)
+    for flist in edge_to_faces.values():
+        first = flist[0]
+        for other in flist[1:]:
+            _union(first, other)
     comp_sizes = {}
-    for k in parent:
-        r = _find(k)
+    for fi in range(len(faces)):
+        r = _find(fi)
         comp_sizes[r] = comp_sizes.get(r, 0) + 1
     main_root = max(comp_sizes, key=comp_sizes.get)
-    kept_faces = [f for f in faces if _find(f[0]) == main_root]
+    kept_faces = [f for fi, f in enumerate(faces) if _find(fi) == main_root]
     used_verts = sorted({idx for f in kept_faces for idx in f})
     remap = {old: new for new, old in enumerate(used_verts, start=1)}
     verts = [verts[old - 1] for old in used_verts]
@@ -243,7 +257,7 @@ def main():
         out_path=os.path.join(OUT_DIR, "infantry.obj"),
     )
     veh_v, veh_f = build_navmesh_obj(
-        hp_m, obstacles, step_px=6, max_slope_deg=26.0, obs_pad_m=3.0,
+        hp_m, obstacles, step_px=8, max_slope_deg=26.0, obs_pad_m=3.0,
         out_path=os.path.join(OUT_DIR, "vehicle.obj"),
     )
     print(f"Exported infantry.obj ({inf_v} verts, {inf_f} tris) and vehicle.obj ({veh_v} verts, {veh_f} tris)")

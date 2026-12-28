@@ -1,22 +1,20 @@
 <map>
-	<name> Ljubljana, May 1945: Breakthrough at Golovec (Pre-Dawn) </name>
-	<briefing locid="LOADINGSCREEN_MAPDESCRIPTION_slovenia_golovec_ww2">May 7-9, 1945, 03:30 AM, southeastern Ljubljana. Units of the 7th Slovenian Corps (Gubceva and Levstikova brigades) and the 29th Herzegovinian Division launch the final pre-dawn breakthrough from Golovec Ridge against the fortified Zica barbed-wire and bunker ring held by the Axis Ljubljana rearguard (Wehrmacht/SS-Police). Breach the Zadvor bunkers, storm Papirnica Vevce and Grad Fuzine, and sever the northern retreat across the Ljubljanica bridges.</briefing>
+	<name> Ljubljana 1945 - Golovec Pre-Dawn </name>
+	<briefing locid="LOADINGSCREEN_MAPDESCRIPTION_slovenia_golovec_ww2">May 7-9, 1945, 03:30 AM, southeastern Ljubljana. Units of the 7th Slovenian Corps (Gubceva and Levstikova brigades) and the 29th Herzegovinian Division launch the final pre-dawn breakthrough from Golovec and Dobrunje Ridge against the fortified Zica barbed-wire and bunker ring held by the Axis Ljubljana rearguard (Wehrmacht/SS-Police). Breach the Zadvor bunkers, storm Papirnica Vevce paper mill and Vevce East, and sever the northern retreat across the Ljubljanica bridges toward Papirniski trg.</briefing>
 	<music> common/sound/menu/music/a_snipers_war.ogg </music>
 	<modes>
 		<mode type="gpm_cq">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Breakthrough - Golovec &amp; Ljubljanica</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Breakthrough - Golovec &amp; Ljubljanica</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Breakthrough - Golovec &amp; Ljubljanica</maptype>
+			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Breakthrough - Golovec and Ljubljanica</maptype>
+			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Breakthrough - Golovec and Ljubljanica</maptype>
+			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Breakthrough - Golovec and Ljubljanica</maptype>
 		</mode>
 		<mode type="gpm_coop">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Breakthrough: Partisans vs Axis</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Breakthrough: Partisans vs Axis</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Breakthrough: Partisans vs Axis</maptype>
+			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Breakthrough Partisans vs Axis</maptype>
+			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Breakthrough Partisans vs Axis</maptype>
+			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Breakthrough Partisans vs Axis</maptype>
 		</mode>
-		<mode type="sp1">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer Breakthrough: Partisans vs Axis</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer Breakthrough: Partisans vs Axis</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer Breakthrough: Partisans vs Axis</maptype>
-		</mode>
+		<mode type="sp1"></mode>
+		<mode type="sp2"></mode>
+		<mode type="sp3"></mode>
 	</modes>
 </map>

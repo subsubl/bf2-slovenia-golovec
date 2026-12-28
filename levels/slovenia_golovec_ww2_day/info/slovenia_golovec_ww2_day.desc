@@ -1,22 +1,20 @@
 <map>
-	<name> Ljubljana, May 1945: Golovec &amp; Ljubljanica (Daylight) </name>
-	<briefing locid="LOADINGSCREEN_MAPDESCRIPTION_slovenia_golovec_ww2_day">May 8, 1945, daylight battle across southeastern Ljubljana. Yugoslav Partisan forces (7th Slovenian Corps and 29th Herzegovinian Division) clash with the Axis Ljubljana rearguard across the 30 km Zica barbed-wire and bunker perimeter spanning Golovec, Zadvor, Papirnica Vevce, Grad Fuzine, and the three Ljubljanica bridges. Balanced Head-On Conquest on authentic 1:1 GURS LiDAR terrain.</briefing>
+	<name> Ljubljana 1945 - Golovec Daylight </name>
+	<briefing locid="LOADINGSCREEN_MAPDESCRIPTION_slovenia_golovec_ww2_day">May 8, 1945, daylight battle across southeastern Ljubljana. Yugoslav Partisan forces (7th Slovenian Corps and 29th Herzegovinian Division) clash with the Axis Ljubljana rearguard across the 30 km Zica barbed-wire and bunker perimeter spanning Golovec, Dobrunje, Sv. Urh, Zadvor, Papirnica Vevce, Papirniski trg, and the three Ljubljanica bridges. Balanced Head-On Conquest on authentic 1:1 GURS LiDAR terrain.</briefing>
 	<music> common/sound/menu/music/a_snipers_war.ogg </music>
 	<modes>
 		<mode type="gpm_cq">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Conquest - Golovec &amp; Ljubljanica</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Conquest - Golovec &amp; Ljubljanica</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Conquest - Golovec &amp; Ljubljanica</maptype>
+			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Conquest - Golovec and Ljubljanica</maptype>
+			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Conquest - Golovec and Ljubljanica</maptype>
+			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Conquest - Golovec and Ljubljanica</maptype>
 		</mode>
 		<mode type="gpm_coop">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Conquest: Partisans vs Axis</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Conquest: Partisans vs Axis</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Conquest: Partisans vs Axis</maptype>
+			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Conquest Partisans vs Axis</maptype>
+			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Conquest Partisans vs Axis</maptype>
+			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Co-Op Conquest Partisans vs Axis</maptype>
 		</mode>
-		<mode type="sp1">
-			<maptype ai="1" players="16" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer Conquest: Partisans vs Axis</maptype>
-			<maptype ai="1" players="32" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer Conquest: Partisans vs Axis</maptype>
-			<maptype ai="1" players="64" type="headon" locid="GAMEMODE_DESCRIPTION_headon">Singleplayer Conquest: Partisans vs Axis</maptype>
-		</mode>
+		<mode type="sp1"></mode>
+		<mode type="sp2"></mode>
+		<mode type="sp3"></mode>
 	</modes>
 </map>
