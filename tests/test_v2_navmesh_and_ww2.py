@@ -461,3 +461,218 @@ def test_ww2_live_fh2_archive_templates_and_localization(level_id: str, expect_t
     assert raw[:2] == b"\xff\xfe"
     assert f"HUD_LEVELNAME_{level_id}" in raw.decode("utf-16")
     assert os.path.isfile(os.path.join(FH2_MOD, "levels", level_id, "mapdata.py"))
+
+
+@pytest.mark.parametrize("level_id,expect_teams,expect_view,is_breakthrough", WW2_LEVELS)
+def test_ww2_bridges_drivable_no_holes(level_id: str, expect_teams: dict, expect_view: str, is_breakthrough: bool):
+    import math
+    import sys
+    from collections import Counter
+
+    sys.path.insert(0, os.path.join(WORKSPACE, "scripts"))
+    from ww2_engine_roads import WW2_BRIDGES, make_height_sampler
+
+    srv_zip = os.path.join(LEVELS_DIR, level_id, "server.zip")
+    with zipfile.ZipFile(srv_zip, "r") as z:
+        hp = np.frombuffer(z.read("HeightmapPrimary.raw"), dtype=np.uint16).reshape(1025, 1025) * 0.01
+        so_t = z.read("StaticObjects.con").decode("latin1")
+
+    cnt = Counter(re.findall(r"Object\.create\s+(\S+)", so_t))
+    assert cnt["ironbridge"] == 1
+    assert cnt["woodsteel_bridge_segment"] == 5 and cnt["woodsteel_bridge_head"] == 2
+    assert cnt["lrg_stonebridge"] == 3 and cnt["lrg_stonebridge_head"] == 2
+
+    sh = make_height_sampler(hp)
+    for b in WW2_BRIDGES:
+        rad = math.radians(b.yaw_deg)
+        ux, uz = math.sin(rad), math.cos(rad)
+        for sign in (-1.0, 1.0):
+            # Abutment lip must sit flush with bridge deck (no hole, no step!)
+            for d in (0.0, 1.0, 2.0, 3.0, 4.0):
+                h = sh(b.cx + sign * (b.deck_half + d) * ux, b.cz + sign * (b.deck_half + d) * uz)
+                assert h >= SEA_WATER_LEVEL + 2.0, f"{level_id} hole at {b.name} d={sign*(b.deck_half+d):.1f}: h={h:.2f}"
+                assert abs(h - b.y_road) <= 0.30, f"{level_id} lip step at {b.name} d={sign*(b.deck_half+d):.1f}: h={h:.2f} vs {b.y_road:.2f}"
+            # Approach ramp must have smooth drivable grade (<= 0.25 slope, < 14 deg)
+            prev_h = sh(b.cx + sign * b.deck_half * ux, b.cz + sign * b.deck_half * uz)
+            for d in range(1, 21):
+                cur_h = sh(b.cx + sign * (b.deck_half + d) * ux, b.cz + sign * (b.deck_half + d) * uz)
+                assert abs(cur_h - prev_h) <= 0.25, f"{level_id} steep ramp at {b.name} d={sign*(b.deck_half+d):.1f}: {prev_h:.2f}->{cur_h:.2f}"
+                prev_h = cur_h
+
+
+@pytest.mark.parametrize("level_id,expect_teams,expect_view,is_breakthrough", WW2_LEVELS)
+def test_ww2_compiled_engine_roads(level_id: str, expect_teams: dict, expect_view: str, is_breakthrough: bool):
+    srv_zip = os.path.join(LEVELS_DIR, level_id, "server.zip")
+    cli_zip = os.path.join(LEVELS_DIR, level_id, "client.zip")
+
+    with zipfile.ZipFile(srv_zip, "r") as zs:
+        cr = zs.read("CompiledRoads.con").decode("latin1")
+    tpls = re.findall(r"^object\.create\s+(\S+)", cr, re.M)
+    meshes_ref = re.findall(r"^object\.geometry\.loadMesh\s+(\S+)", cr, re.M)
+    assert len(tpls) >= 80 and len(tpls) == len(meshes_ref), f"{level_id} too few CompiledRoads entries: {len(tpls)}"
+
+    allowed_tpls = {
+        "tramway", "lebisey_mainroad", "zuydcoot_paved", "zuydcoot_smallpaved",
+        "Ihantala_countryroad", "Bessin_DirtRoad", "phl_small_path", "Ihantala_path",
+    }
+    assert set(tpls).issubset(allowed_tpls), f"Unexpected road templates: {set(tpls) - allowed_tpls}"
+    assert "lebisey_mainroad" in tpls and "zuydcoot_paved" in tpls and "Ihantala_countryroad" in tpls
+    assert tpls.count("tramway") >= 4, f"{level_id} missing Papirnica Vevce OSM railway spur: {tpls.count('tramway')}"
+    assert tpls.count("phl_small_path") >= 30, f"{level_id} missing forest tracks: {tpls.count('phl_small_path')}"
+    assert tpls.count("Ihantala_path") >= 10, f"{level_id} missing forest paths: {tpls.count('Ihantala_path')}"
+
+    if os.path.isdir(FH2_MOD):
+        with zipfile.ZipFile(os.path.join(FH2_MOD, "objects_server.zip"), "r") as zos:
+            road_cons = {os.path.basename(n).lower() for n in zos.namelist() if n.lower().startswith("roads/") and n.lower().endswith("_compiled.con")}
+        for rt in set(tpls):
+            assert f"{rt.lower()}_compiled.con" in road_cons, f"Missing FH2 road template {rt}_compiled.con"
+
+    with zipfile.ZipFile(cli_zip, "r") as zc:
+        cli_map = {n.lower().replace("\\", "/"): n for n in zc.namelist()}
+        for mref in meshes_ref:
+            assert mref.lower().startswith(f"levels\\{level_id}\\roads\\"), f"Bad road mesh path: {mref}"
+            rel = "roads/" + os.path.basename(mref.replace("\\", "/")).lower()
+            assert rel in cli_map, f"{level_id}/client.zip missing {rel}"
+            raw = zc.read(cli_map[rel])
+            ver = struct.unpack_from("<I", raw, 0)[0]
+            assert ver == 0x00010004, f"{rel} bad version 0x{ver:x}"
+            nv = struct.unpack_from("<I", raw, 48)[0]
+            ni = struct.unpack_from("<I", raw, 52 + nv * 32)[0]
+            nc = struct.unpack_from("<I", raw, 52 + nv * 32 + 4 + ni * 2)[0]
+            assert len(raw) == 52 + nv * 32 + 4 + ni * 2 + 4 + nc * 24, f"{rel} size mismatch"
+            assert ni % 3 == 0 and nv > 0 and nc > 0
+            va = np.frombuffer(raw, dtype=np.float32, count=nv * 8, offset=52).reshape(nv, 8)
+            assert np.isfinite(va).all(), f"{rel} contains NaN/Inf verts"
+            idxs = np.frombuffer(raw, dtype=np.uint16, count=ni, offset=52 + nv * 32 + 4)
+            assert int(idxs.max()) < nv, f"{rel} index out of bounds"
+            # Check upward +Y winding on all triangles
+            tris = idxs.reshape(-1, 3)
+            p0, p1, p2 = va[tris[:, 0], :3], va[tris[:, 1], :3], va[tris[:, 2], :3]
+            ny = (p1[:, 2] - p0[:, 2]) * (p2[:, 0] - p0[:, 0]) - (p1[:, 0] - p0[:, 0]) * (p2[:, 2] - p0[:, 2])
+            assert (ny >= -1e-6).all(), f"{rel} has downward-facing road triangles"
+            # Check chunk index counts sum exactly to ni
+            tr_off = 52 + nv * 32 + 4 + ni * 2 + 4
+            chk_sum = sum(struct.unpack_from("<I", raw, tr_off + k * 24 + 4)[0] for k in range(nc))
+            assert chk_sum == ni, f"{rel} chunk sum {chk_sum} != {ni}"
+
+
+@pytest.mark.parametrize("level_id,expect_teams,expect_view,is_breakthrough", WW2_LEVELS)
+def test_ww2_no_yellow_centerlines_and_terraindata_synced(level_id: str, expect_teams: dict, expect_view: str, is_breakthrough: bool):
+    import sys
+
+    sys.path.insert(0, os.path.join(WORKSPACE, "scripts"))
+    from ww2_engine_roads import WW2_BRIDGES
+
+    cli_zip = os.path.join(LEVELS_DIR, level_id, "client.zip")
+    srv_zip = os.path.join(LEVELS_DIR, level_id, "server.zip")
+    with zipfile.ZipFile(srv_zip, "r") as zs:
+        hp = np.frombuffer(zs.read("HeightmapPrimary.raw"), dtype=np.uint16).reshape(1025, 1025) * 0.01
+
+    with zipfile.ZipFile(cli_zip, "r") as zc:
+        # Check colormap tiles for zero bright yellow street centerlines
+        for iz in (0, 2, 4, 6):
+            for ix in (1, 3, 5):
+                arr = np.array(Image.open(io.BytesIO(zc.read(f"Colormaps/tx{ix:02d}x{iz:02d}.dds"))).convert("RGB"))
+                yellow = (arr[:, :, 0] > 210) & (arr[:, :, 1] > 200) & (arr[:, :, 2] < 175)
+                assert int(yellow.sum()) == 0, f"{level_id} painted yellow centerline pixels in tx{ix:02d}x{iz:02d}.dds: {yellow.sum()}"
+
+        # Verify terraindata.raw patch vertices match HeightmapPrimary.raw at all 3 bridge abutments
+        td = zc.read("terraindata.raw")
+        shift = 24 + 4 * (len(level_id) - len("slovenia_golovec_v2"))
+        pos = 782593 + shift
+        td_h = np.zeros((1025, 1025), dtype=np.float32)
+        for _ in range(64):
+            px, pz = struct.unpack_from("<ii", td, pos)
+            ix, iz = px + 4, pz + 4
+            pos += 32
+            vbuf = np.frombuffer(td, dtype=np.uint8, count=16641 * 24, offset=pos).reshape(129, 129, 24)
+            td_h[iz * 128 : iz * 128 + 129, ix * 128 : ix * 128 + 129] = (
+                vbuf[:, :, 4:8].copy().view(np.float32).reshape(129, 129) * 0.01
+            )
+            pos += 16641 * 24
+            while True:
+                marker = struct.unpack_from("<i", td, pos)[0]
+                pos += 4
+                if marker == -1:
+                    break
+                _, _, _, _, _, c1, _, _, c3 = struct.unpack_from("<iffffii4si", td, pos)
+                pos += 36 + (c1 + c3 * 12) * 2
+        assert float(np.abs(td_h - hp).max()) <= 0.02, f"{level_id} terraindata.raw out of sync with HeightmapPrimary.raw"
+        # Spot check bridge abutment coords explicitly
+        for b in WW2_BRIDGES:
+            c = int(round((b.cx + 1024.0) / 2.0))
+            r = int(round((b.cz + 1024.0) / 2.0))
+            assert abs(float(td_h[r, c] - hp[r, c])) <= 0.02
+
+
+@pytest.mark.parametrize("level_id,expect_teams,expect_view,is_breakthrough", WW2_LEVELS)
+def test_ww2_vegetation_clear_immersion_props_and_ambient(level_id: str, expect_teams: dict, expect_view: str, is_breakthrough: bool):
+    import math
+    import sys
+
+    sys.path.insert(0, os.path.join(WORKSPACE, "scripts"))
+    from ww2_osm_buildings import WW2_CATALOG
+    from ww2_engine_roads import WW2_BRIDGES, extract_ww2_road_network
+
+    srv_zip = os.path.join(LEVELS_DIR, level_id, "server.zip")
+    cli_zip = os.path.join(LEVELS_DIR, level_id, "client.zip")
+
+    with zipfile.ZipFile(srv_zip, "r") as zs:
+        hp = np.frombuffer(zs.read("HeightmapPrimary.raw"), dtype=np.uint16).reshape(1025, 1025) * 0.01
+        og = np.frombuffer(zs.read("Overgrowth/Overgrowth.raw"), dtype=np.uint8).reshape(1025, 1025)
+        so = zs.read("StaticObjects.con").decode("latin1")
+        amb = zs.read("AmbientObjects.con").decode("latin1")
+    with zipfile.ZipFile(cli_zip, "r") as zc:
+        ug = np.frombuffer(zc.read("Undergrowth.raw"), dtype=np.uint8).reshape(1025, 1025)
+
+    # 1. Zero visual Overgrowth trees or Undergrowth grass at WWII building centers
+    for m in re.finditer(
+        r"Object\.create\s+(\S+)\s*\r?\nObject\.absolutePosition\s+([-\d.]+)/([-\d.]+)/([-\d.]+)\s*\r?\nObject\.rotation\s+([-\d.]+)",
+        so,
+    ):
+        tpl, xs, ys, zs_, yaws = m.groups()
+        tl = tpl.lower()
+        if tl not in WW2_CATALOG:
+            continue
+        spec = WW2_CATALOG[tl]
+        rad = math.radians(float(yaws))
+        cx = float(xs) + (spec.ctr_x * math.cos(rad) + spec.ctr_z * math.sin(rad))
+        cz = float(zs_) + (-spec.ctr_x * math.sin(rad) + spec.ctr_z * math.cos(rad))
+        c = int(np.clip(round((cx + 1024.0) * 0.5), 0, 1024))
+        r = int(np.clip(round((cz + 1024.0) * 0.5), 0, 1024))
+        assert og[r, c] == 0, f"{level_id} visual Overgrowth tree inside {tpl} at ({cx:.1f},{cz:.1f})"
+        assert ug[r, c] == 15, f"{level_id} visual Undergrowth grass inside {tpl} at ({cx:.1f},{cz:.1f})"
+
+    # 2. Zero visual Overgrowth/Undergrowth along all 3 bridge spans & approaches
+    for b in WW2_BRIDGES:
+        rad = math.radians(b.yaw_deg)
+        ux, uz = math.sin(rad), math.cos(rad)
+        for d in range(-38, 39, 2):
+            c = int(np.clip(round((b.cx + d * ux + 1024.0) * 0.5), 0, 1024))
+            r = int(np.clip(round((b.cz + d * uz + 1024.0) * 0.5), 0, 1024))
+            assert og[r, c] == 0, f"{level_id} visual Overgrowth tree on {b.name} d={d}"
+            assert ug[r, c] == 15, f"{level_id} visual Undergrowth grass on {b.name} d={d}"
+
+    # 3. Zero visual Overgrowth/Undergrowth at compiled road/trail vertices
+    roads, _ = extract_ww2_road_network(os.path.join(WORKSPACE, ".osm_cache"), hp, max_splines=450)
+    for surf, pts, _ in roads:
+        for x, z in pts:
+            c = int(np.clip(round((x + 1024.0) * 0.5), 0, 1024))
+            r = int(np.clip(round((z + 1024.0) * 0.5), 0, 1024))
+            assert og[r, c] == 0, f"{level_id} visual Overgrowth on {surf} at ({x:.1f},{z:.1f})"
+            assert ug[r, c] == 15, f"{level_id} visual Undergrowth on {surf} at ({x:.1f},{z:.1f})"
+
+    # 4. Authentic May 1945 immersion props present
+    statics = set(re.findall(r"Object\.create\s+(\S+)", so))
+    for req in (
+        "drg_gw_o_halle1_static", "cemetry_gravestones_1", "cemetry_cross",
+        "catholic_cross", "bulge_haystack", "alliedtent", "fh_crossing_sign",
+    ):
+        assert req in statics, f"{level_id} missing immersion prop `{req}`"
+
+    # 5. Clean AmbientObjects.con (no fake MHE Fuzine weir/generator sounds)
+    amb_low = amb.lower()
+    for bad in ("weir_dam", "weir_gen", "fuzine"):
+        assert bad not in amb_low, f"{level_id} AmbientObjects.con still contains `{bad}`"
+    for good in ("s_vevce_papermill", "s_forest_svurh", "s_town_vevce", "s_river_bridge_mill"):
+        assert good in amb_low, f"{level_id} AmbientObjects.con missing `{good}`"

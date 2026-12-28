@@ -1,6 +1,6 @@
 # Battlefield 2 — Slovenia Golovec (`slovenia_golovec`)
 
-[![Build & Verification Status](https://img.shields.io/badge/pytest-236%20passed-brightgreen.svg)](tests/)
+[![Build & Verification Status](https://img.shields.io/badge/pytest-244%20passed-brightgreen.svg)](tests/)
 [![Battlefield 2](https://img.shields.io/badge/Engine-Refractor%202-blue.svg)](https://en.wikipedia.org/wiki/Refractor_2)
 [![License](https://img.shields.io/badge/License-MIT%20%2F%20CC--BY-orange.svg)](#license)
 [![GitHub Repo](https://img.shields.io/badge/GitHub-subsubl%2Fbf2--slovenia--golovec-lightgrey.svg)](https://github.com/subsubl/bf2-slovenia-golovec)
@@ -109,7 +109,11 @@ Designed for **maximum immersion and authentic physics** while remaining **100% 
 │       └── Info/
 ├── scripts/
 │   ├── compile_slovenia_golovec.py    # V1 automated compilation pipeline
-│   └── compile_slovenia_golovec_v2.py # V2 (1:1 scale) compilation pipeline
+│   ├── compile_slovenia_golovec_v2.py # V2 (1:1 scale) compilation pipeline
+│   ├── build_slovenia_golovec_ww2.py  # WWII May 1945 FH2 level builder (Pre-Dawn & Daylight)
+│   ├── ww2_osm_buildings.py           # Real OSM + 0.5m GURS nDMP WWII European building generator
+│   ├── ww2_engine_roads.py            # Full-span bridges + Refractor 2 compiled road/trail/rail meshes
+│   └── ww2_terrain_patch.py           # Clean 1945 colormaps, veg clearing, terraindata sync & lightmap bake
 ├── docs/
 │   ├── PROJECT_REALITY_MAPPING_GUIDE.md  # PR mapping standards & reference specs
 │   └── project_reality/                  # PR official documentation pages
@@ -180,10 +184,22 @@ Two historical **May 7–9, 1945** conversions built for **Forgotten Hope 2 (`fh
 2. **`slovenia_golovec_ww2_day`** — **Daylight Head-On Conquest (May 8, 1945)**
    - Crisp May daylight (`viewDist 950`) with balanced ownership (`1` HQ each, `4` neutral strongpoints).
 
-- **1,295 Authentic Non-Snow WWII European Buildings (Zero Modern/Fake Assets):** Generated directly from real `.osm_cache/osm_*.xml` footprints + 0.5 m GURS `ndmp/nDMP_*.tif` heights via `scripts/ww2_osm_buildings.py` (1.60 m median alignment to OSM, `p90 = 2.98 m`), using 72 server+client verified FH2 templates (`village_house_*`, `ru_village_house_*`, `townhouse*`, `barn_*`, `factory_001_cls`, `indst_chimney`, `fh_cablepole_1arm`). Removes off-map *Grad Fužine* placeholders (real Grad Fužine lies ~2.7 km west) and 100% of modern vanilla BF2 buildings.
-  - **Real Historic Churches:** **Sv. Urh** (`eu_church1` at `-852.5, -891.4`) and **Kapela sv. Mihaela** (`horgne_church` at `+388.3, -825.8`).
-  - **Papirnica Vevče Complex:** 27 industrial mill halls, 2 brick chimneys, and 3 tanks packed strictly inside the real OSM industrial footprints.
-  - **Overgrowth Cleanup:** 1,047 overlapping trees pruned from `OvergrowthCollision.con` so roofs stay clear.
+- **1,294 Authentic Non-Snow WWII European Buildings (Zero Modern/Fake Assets):** Generated directly from real `.osm_cache/osm_*.xml` footprints + 0.5 m GURS `ndmp/nDMP_*.tif` heights via `scripts/ww2_osm_buildings.py`, using 93 server+client verified FH2 static templates (`village_house_*`, `ru_village_house_*`, `townhouse*`, `barn_*`, `factory_001_cls`, `indst_chimney`, `fh_cablepole_1arm`). Removes off-map *Grad Fužine* placeholders (real Grad Fužine lies ~2.7 km west) and 100% of modern vanilla BF2 buildings.
+  - **Real Historic Churches & Cemeteries:** **Sv. Urh** (`eu_church1` at `-852.5, -891.4`, with churchyard gravestones, cross, brick walls, bunker, sandbags & barbed wire) and **Kapela sv. Mihaela** (`horgne_church` at `+388.3, -825.8`, with Sostro cemetery gravestones & cross), plus 3 real OSM Slovenian wayside crosses (`catholic_cross`).
+  - **Papirnica Vevče Complex & Railway Spur:** 27 industrial mill halls, 2 brick chimneys, 3 tanks, and **4 parked WWII German DRG rail freight wagons** (`drg_gw_o_halle1/2_static`, `drg_gw_x_erfurt1/2_static`) on the real OSM industrial railway siding.
+  - **Immersion & Ground Details:** Bridge approach checkpoints (`fh_crossing_sign`, sandbags, ammo crates, barrels — clear of driving lanes), Partisan Golovec HQ & Zadvor camp tents/crates, rural Slovenian farm props (`bulge_haystack`, wooden carts, garden fences), and cleaned 3D spatial audio (`AmbientObjects.con` with off-map MHE Fužine weir sounds removed).
+  - **Visual Vegetation Clearing & Re-baked Lightmaps:** Cleared 54,959 `Overgrowth.raw` px & 65,460 `Undergrowth.raw` px (plus 1,095 `OvergrowthCollision.con` trees) inside buildings, roads/trails/rail, bridge causeways, and CP rings; re-baked all 64 `Lightmaps/tx*.dds`, `SimpleShadowmap.raw`, and `groundhemi.dds` from the real WWII geometry.
+- **3 Full-Span Zero-Hole Drivable Bridges (`scripts/ww2_engine_roads.py`):**
+  - **Papirnica Vevče Mill Bridge:** FH2 56 m steel truss (`ironbridge`, deck `272.50 m`, abutment error `0.146 m`).
+  - **Vevče Main Bridge (Pot heroja Trtnika):** 5 × `woodsteel_bridge_segment` + 2 × `woodsteel_bridge_head` (60 m, deck `273.50 m`, abutment error `0.183 m`).
+  - **Zadvor South Crossing:** 3 × `lrg_stonebridge` + 2 × `lrg_stonebridge_head` (60 m, deck `272.30 m`, abutment error `0.060 m`).
+  - Solid cosine-eased causeway ramps (`< 14°`) synced across `HeightmapPrimary.raw`, `HeightmapPrimary.mat`, and all 64 patches / 5,461 quadtree boxes in `terraindata.raw`.
+- **351 Real FH2 Compiled Engine Roads, Forest Trails & Rail Spur (44.93 km, 91,016 tris, 2.38 MB):** Binary Refractor 2 `0x00010004` `Roads/*_compiled.mesh` splines with zero modern painted asphalt or yellow street centerlines (`scripts/ww2_terrain_patch.py`):
+  - **Weathered 1945 Asphalt (`lebisey_mainroad`):** 3.17 km (*Litijska cesta*, *Pot heroja Trtnika*, *Vevška cesta*).
+  - **Granite Cobblestones (`zuydcoot_paved` / `zuydcoot_smallpaved`):** 6.29 km (all 3 bridge approaches, *Papirnica Vevče* yard, historic village cores).
+  - **Macadam Crushed Gravel (`Ihantala_countryroad` / `Bessin_DirtRoad`):** 24.70 km (residential/rural roads & lanes).
+  - **All OSM Forest Trails (`phl_small_path` / `Ihantala_path`):** 8.80 km (6.81 km tracks + 1.99 km forest paths across Golovec Ridge).
+  - **Papirnica Vevče Industrial Railway Spur (`tramway`):** 1.96 km (non-snow `fh_tramrails.dds`).
 - **Historical *Žica* Fortifications:** Concrete bunkers (`fh_eu_bunker1`, `bunkerbox`), continuous segmented barbed-wire line (`barbedfence2`, `barbedfence3`) with assault gaps, German mine warning signs (`common_minesignal_german`), Czech hedgehogs (`hedgehog`), dragon's teeth (`dragonteeth_1a`), and grounded sandbag parapets (`sandbg_6m`).
 - **Infantry-First May 1945 Force Mix:**
   - **Team 1 — Yugoslav Partisans / JA (NOVJ):** `RE` kits (Mosin-Nagant M91/30, PPSh-41 drum, DP-28, M38 + satchels, PPS-43 + captured Panzerfaust, NCO) + `m3a1_stuart` (1 light tank), `universalcarrier_bren`, `ba_64m`, `willysmb_us`, `studebaker_us6`, `maxim_mg_sandbag`, `zis3_static`, `3inchmortar`, and `sturmboot39` river boats.
@@ -191,7 +207,7 @@ Two historical **May 7–9, 1945** conversions built for **Forgotten Hope 2 (`fh
 - **FH2 `mapdata.py` Push Logic & Kit Limits:** Sequential sector-lock Push chain on `slovenia_golovec_ww2` (`Golovec - Dobrunje HQ → Zadvor Žica Line → Zadvor South Crossing → Vevče East / Papirnica Vevče → Vevče North Bank`, `attacker=1`), `ticketLoss`, `NCOrifleData`, and balanced Conquest kit limits on `slovenia_golovec_ww2_day`.
 - **WWII Weapon Pickup Crates (10 verified FH2 kits):** Partisan/Allied-aid (`BW_PickUpSupportBrenMK2`, `BW_PickUpAssaultStenMK2`, `BW_PickUpAntitankPiat`, `RE_PickUpAssaultPPSh41`, `RE_PickUpSniper`) vs Axis (`GW_PickUpAssaultStG44`, `GW_PickUpAssaultG43`, `GE_PickUpMG42Lafette`, `GW_PickUpPanzerfaust60m`, `GW_PickUpSniperK98Late`).
 - **Custom Flags & Localization:** Per-level Partisan tricolor w/ gold-outlined red star vs clean Wehrmacht Balkenkreuz banner (no swastika), UTF-16LE BOM `.utxt` files with true May 1945 Slovenian/English names inside the 2 km × 2 km map: *Golovec - Dobrunje Ridge (Štab NOVJ)*, *Zadvor Žica Bunker Line*, *Zadvor South Crossing*, *Vevče East Strongpoint*, *Papirnica Vevče (Paper Mill & Axis Command)*, *Vevče North Bank (Papirniški trg)*.
-- **Automated Verification (`tests/test_v2_navmesh_and_ww2.py`):** Verifies unified 1-island binary navmeshes, `mapdata.py` AST & push targets, zero modern/fake templates, OSM building alignment & dry grounding, pickup crate loaders, valid XML `.desc`, clean client-only `client.zip` (with patched `terraindata.raw`), custom DDS flags, and live FH2 server+client archive checks (**236 passed**).
+- **Automated Verification (`tests/test_v2_navmesh_and_ww2.py`):** Verifies unified 1-island binary navmeshes, `mapdata.py` AST & push targets, zero modern/fake templates, OSM building alignment & dry grounding, zero-hole bridge lips & slopes, all 351 binary road/trail/rail meshes, zero yellow centerlines, `terraindata.raw` sync, zero visual `Overgrowth`/`Undergrowth` clipping, immersion props, clean `AmbientObjects.con`, and live FH2 server+client archive checks (**244 passed**).
 - **Gamemodes:** `gpm_cq`, `gpm_coop`, and `sp1` (16 / 32 / 64 players) plus `sp2`/`sp3` with compiled unified 1-island binary bot navmeshes.
 - **Verified Live:** Tested in `fh2_w32ded.exe` (45s clean run per variant) and played live in `ForgottenHope2.exe` + DXVK v2.4.1.
 

@@ -144,9 +144,9 @@ SHED_POOL = [s for s in WW2_CATALOG.values() if s.category == "shed"]
 
 # The 3 real Ljubljanica bridges inside our 2km x 2km box (cx, cz, yaw_deg, half_len_m)
 BRIDGE_ZONES = [
-    (-232.0, 576.8, 116.0, 10.0),   # Papirnica Vevce Mill Bridge
-    (-97.4,  591.0,   6.8, 20.0),   # Vevce Main Bridge (Pot heroja Trtnika)
-    (358.0,  -72.0,  12.0, 19.7),   # Zadvor South Crossing
+    (-232.0, 576.8, 116.0, 28.0),   # Papirnica Vevce Mill Bridge (ironbridge 56m)
+    (-97.4,  591.0,   6.8, 29.5),   # Vevce Main Bridge (5-seg woodsteel 60m)
+    (358.0,  -72.0,  12.0, 29.8),   # Zadvor South Crossing (3-seg lrg_stonebridge 60m)
 ]
 
 

@@ -43,6 +43,22 @@ SEA_WATER_LEVEL = 269.50
 sys.path.insert(0, os.path.join(WORKSPACE, "scripts"))
 from compile_slovenia_golovec_v2 import make_dxt5_dds
 from ww2_osm_buildings import generate_ww2_osm_buildings
+from ww2_engine_roads import (
+    SURFACE_SPECS,
+    WW2_BRIDGES,
+    build_ww2_compiled_roads,
+    extract_rail_siding_spots,
+    extract_ww2_road_network,
+    generate_ww2_bridge_statics,
+    grade_bridge_approaches_and_roads,
+    make_height_sampler,
+    prune_trees_on_roads,
+)
+from ww2_terrain_patch import (
+    build_ww2_terrain_assets,
+    clean_visual_vegetation,
+    rebake_ww2_lightmaps,
+)
 
 
 def make_bgra8888_dds(img_rgba: Image.Image) -> bytes:
@@ -286,6 +302,79 @@ def find_client_staticmeshes() -> set[str]:
     return meshes
 
 
+def build_ww2_ambient_objects(sample_h) -> bytes:
+    """Clean May 1945 Ljubljana AmbientObjects.con (no off-map MHE Fuzine weir sounds)."""
+    bird_spots = [
+        (1, -220.0, -600.0),
+        (2,   50.0, -550.0),
+        (3, -400.0,  100.0),
+        (4,  180.0,  220.0),
+        (5, -150.0,  760.0),
+    ]
+    lines = ["rem *** May 1945 Ljubljana 3D Spatial Audio & Birds ***", ""]
+    for tid, bx, bz in bird_spots:
+        lines += [
+            f"ObjectTemplate.create Trigger Trigger_birds{tid}",
+            f"ObjectTemplate.activeSafe Trigger Trigger_birds{tid}",
+            "ObjectTemplate.isNotSaveable 1",
+            "ObjectTemplate.hasMobilePhysics 0",
+            f"ObjectTemplate.triggerId {tid}",
+            "ObjectTemplate.radius 22",
+            "ObjectTemplate.events 10",
+            "ObjectTemplate.chance 0.5",
+            "ObjectTemplate.minimumTimeBetweenTriggering 30",
+            "",
+            f"ObjectTemplate.create AmbientEffectArea Trigger_birds{tid}_AmbientEffect_{tid}",
+            f"ObjectTemplate.activeSafe AmbientEffectArea Trigger_birds{tid}_AmbientEffect_{tid}",
+            "ObjectTemplate.isNotSaveable 1",
+            "ObjectTemplate.hasMobilePhysics 0",
+            "ObjectTemplate.radius 2",
+            f"ObjectTemplate.triggerId {tid}",
+            "ObjectTemplate.numNetworkedEffects 1",
+            "ObjectTemplate.projectOnHeightmap 0",
+            "ObjectTemplate.linkedEffectContainer e_dAmb_bird",
+            "",
+        ]
+    lines.append("if v_arg1 == host")
+    for tid, bx, bz in bird_spots:
+        by = sample_h(bx, bz)
+        lines += [
+            f"   Object.create Trigger_birds{tid}",
+            f"   Object.absolutePosition {bx:.3f}/{by:.3f}/{bz:.3f}",
+            "   Object.layer 1",
+            f"   Object.create Trigger_birds{tid}_AmbientEffect_{tid}",
+            f"   Object.absolutePosition {bx:.3f}/{by + 12.0:.3f}/{bz:.3f}",
+            "   Object.layer 1",
+        ]
+    lines += ["endIf", ""]
+
+    sounds = [
+        ("S_AmbientDefault",      "common/sound/levelambients/dragon_valley/dragon_valley_global_ambient.ogg", 0.75, None),
+        ("S_River_Bridge_Mill",   "common/sound/levelambients/dragon_valley/small_river_1.ogg",   0.95, (-232.0, 271.50,  576.8)),
+        ("S_River_Bridge_Vevce",  "common/sound/levelambients/dragon_valley/small_river_1.ogg",   0.95, ( -97.4, 271.50,  591.0)),
+        ("S_River_Bridge_Zadvor", "common/sound/levelambients/dragon_valley/small_river_1.ogg",   0.95, ( 358.0, 271.50,  -72.0)),
+        ("S_Vevce_PaperMill",     "common/sound/levelambients/dragon_valley/factory_ambient.ogg", 0.90, (-218.0, sample_h(-218.0, 350.0) + 1.0, 350.0)),
+        ("S_Forest_Golovec_S",    "common/sound/levelambients/dragon_valley/forest_1.ogg",        0.95, (-200.0, sample_h(-200.0, -650.0) + 1.0, -650.0)),
+        ("S_Forest_SvUrh",        "common/sound/levelambients/dragon_valley/forest_1.ogg",        0.90, (-852.0, sample_h(-852.0, -891.0) + 1.0, -891.0)),
+        ("S_Town_Zadvor",         "common/sound/levelambients/dragon_valley/village_ambient.ogg", 0.90, ( 380.0, sample_h( 380.0, -450.0) + 1.0, -450.0)),
+        ("S_Town_Vevce",          "common/sound/levelambients/dragon_valley/village_ambient.ogg", 0.90, (-160.0, sample_h(-160.0,  780.0) + 1.0,  780.0)),
+    ]
+    for sname, fname, vol, pos in sounds:
+        lines += [
+            f"ObjectTemplate.create Sound {sname}",
+            f"ObjectTemplate.activeSafe Sound {sname}",
+            "ObjectTemplate.isNotSaveable 1",
+            f'ObjectTemplate.soundFilename "{fname}"',
+            "ObjectTemplate.is3dSound 0",
+            f"ObjectTemplate.volume {vol:.2f}",
+        ]
+        if pos is not None:
+            lines.append(f"ObjectTemplate.position {pos[0]:.3f}/{pos[1]:.3f}/{pos[2]:.3f}")
+        lines += [f"Sound.addTrigger {sname}", ""]
+
+    return ("\r\n".join(lines) + "\r\n").encode("latin1")
+
+
 def build_ww2_static_objects(
     v2_so: str,
     hp: np.ndarray,
@@ -294,6 +383,8 @@ def build_ww2_static_objects(
     client_meshes: set[str],
     cp_positions: list[tuple[float, float]],
     spawner_positions: list[tuple[float, float]],
+    roads: list[tuple[str, list[tuple[float, float]], bool]] | None = None,
+    rail_siding_spots: list[tuple[float, float, float]] | None = None,
 ) -> tuple[str, list[tuple[float, float, float]], dict]:
     """
     Build 100% authentic May 1945 WWII Ljubljana StaticObjects.con:
@@ -358,6 +449,11 @@ def build_ww2_static_objects(
         "gate_boom",
         "boxesonpallet_01",
         "woodencrate_1m",
+        # Replace old undersized V2 bridges with full-span zero-hole WWII bridges
+        "lrg_stonebridge",
+        "lrg_stonebridge_head",
+        "woodsteel_bridge_segment",
+        "woodsteel_bridge_head",
     }
 
     # Remove the 3 fake Grad Fuzine castle courtyard stonefence_10m walls from V2
@@ -542,7 +638,151 @@ def build_ww2_static_objects(
         if py >= SEA_WATER_LEVEL + 0.35 and not hits_building(px, pz, pad=0.5):
             add_placed(tpl, px, py, pz, pyaw)
 
-    fort_lines = ["\r\nrem *** May 1945 Ljubljana Zica Fortifications ***"]
+    fort_lines = ["\r\nrem *** Full-Span Zero-Hole Ljubljanica WWII Bridges ***"]
+    bridge_count = 0
+    for tpl, bx, by, bz, byaw in generate_ww2_bridge_statics():
+        assert tpl.lower() in templates, f"Missing bridge server template: {tpl}"
+        assert tpl.lower() in client_meshes, f"Missing bridge client staticmesh: {tpl}"
+        emitted_templates.add(tpl.lower())
+        fort_lines.append(f"Object.create {tpl}")
+        fort_lines.append(f"Object.absolutePosition {bx:.3f}/{by:.3f}/{bz:.3f}")
+        fort_lines.append(f"Object.rotation {byaw:.1f}/0.0/0.0")
+        fort_lines.append("Object.layer 1")
+        bridge_count += 1
+
+    fort_lines.append("\r\nrem *** May 1945 Ljubljana Landmarks, Rail Freight, Checkpoints & Rural Props ***")
+    def _hits_road_or_cp(px: float, pz: float, pad: float = 2.0) -> bool:
+        for cx_p, cz_p in cp_positions:
+            if (px - cx_p) ** 2 + (pz - cz_p) ** 2 < (8.0 + pad) ** 2:
+                return True
+        for sx_p, sz_p in spawner_positions:
+            if (px - sx_p) ** 2 + (pz - sz_p) ** 2 < (4.5 + pad) ** 2:
+                return True
+        if roads:
+            for surf, pts, _ in roads:
+                hc = 0.5 * SURFACE_SPECS[surf][1] + pad
+                hc2 = hc * hc
+                for i in range(len(pts) - 1):
+                    x0, z0 = pts[i]
+                    x1, z1 = pts[i + 1]
+                    dx, dz = x1 - x0, z1 - z0
+                    l2 = dx * dx + dz * dz
+                    t = 0.0 if l2 < 1e-9 else max(0.0, min(1.0, ((px - x0) * dx + (pz - z0) * dz) / l2))
+                    if (px - (x0 + t * dx)) ** 2 + (pz - (z0 + t * dz)) ** 2 < hc2:
+                        return True
+        return False
+
+    immersion_props: list[tuple[str, float, float, float, float]] = []
+
+    def add_imm(tpl: str, px: float, pz: float, yaw: float, y_off: float = 0.0, allow_road: bool = False):
+        if abs(px) > 945.0 or abs(pz) > 945.0:
+            return
+        ty = sample_h(px, pz)
+        if ty < SEA_WATER_LEVEL + 0.45:
+            return
+        if not allow_road and _hits_road_or_cp(px, pz, pad=1.0):
+            return
+        immersion_props.append((tpl, px, ty + y_off, pz, yaw))
+
+    # 1. 4 parked WWII German DRG freight wagons directly on the real Papirnica Vevce OSM rail siding
+    wagon_tpls = [
+        "drg_gw_o_halle1_static",
+        "drg_gw_o_halle2_static",
+        "drg_gw_x_erfurt1_static",
+        "drg_gw_x_erfurt2_static",
+    ]
+    for i, (wx, wz, wyaw) in enumerate((rail_siding_spots or [])[:4]):
+        add_imm(wagon_tpls[i % len(wagon_tpls)], wx, wz, wyaw, y_off=0.03, allow_road=True)
+
+    # 2. Sv. Urh (-852.5, -891.4) historic May 1945 churchyard, walls & defensive overwatch
+    urh_x, urh_z = -852.5, -891.4
+    add_imm("cemetry_cross", urh_x + 18.0, urh_z - 10.0, 15.0, y_off=0.0)
+    for gi, (dx, dz, gyaw) in enumerate([
+        (14.0, -14.0, 15.0), (19.0, -14.0, 15.0), (14.0, -18.5, 15.0),
+        (19.0, -18.5, 15.0), (23.0, -12.0, 15.0), (23.0, -16.5, 15.0),
+    ]):
+        add_imm("cemetry_gravestones_1" if gi % 2 == 0 else "cemetry_gravestones_2", urh_x + dx, urh_z + dz, gyaw)
+    add_imm("brickwall_12m", urh_x + 26.0, urh_z - 12.0, 15.0)
+    add_imm("brickwall_12m", urh_x + 12.0, urh_z - 22.0, 105.0)
+    add_imm("brickwall_5m",  urh_x + 24.0, urh_z - 21.5, 105.0)
+    add_imm("bunkerbox",     urh_x + 26.0, urh_z + 10.0, 45.0)
+    for dx, dz, syaw in [(20.0, 14.0, 35.0), (29.0, 6.0, 60.0), (24.0, 18.0, 20.0)]:
+        add_imm("sandbg_6m", urh_x + dx, urh_z + dz, syaw)
+    for dx, dz, wyaw in [(32.0, 16.0, 30.0), (36.0, 6.0, 65.0), (26.0, 23.0, 15.0), (18.0, 26.0, 5.0)]:
+        add_imm("barbedfence2", urh_x + dx, urh_z + dz, wyaw)
+
+    # 3. Kapela sv. Mihaela / Sostro Cemetery (+388.3, -825.8)
+    mih_x, mih_z = 388.3, -825.8
+    add_imm("cemetry_cross", mih_x + 13.0, mih_z + 2.0, 0.0)
+    for gi, (dx, dz, gyaw) in enumerate([
+        (10.0, -5.0, 0.0), (15.0, -5.0, 0.0), (10.0, -9.5, 0.0),
+        (15.0, -9.5, 0.0), (10.0, 7.0, 0.0), (15.0, 7.0, 0.0),
+    ]):
+        add_imm("cemetry_gravestones_1" if gi % 2 == 0 else "cemetry_gravestones_2", mih_x + dx, mih_z + dz, gyaw)
+
+    # 4. Real OSM Slovenian Wayside Crosses / Shrines
+    for wx, wz, wyaw in [(161.0, -853.9, 20.0), (-642.3, -577.7, 130.0), (390.7, -353.9, 90.0)]:
+        add_imm("catholic_cross", wx, wz, wyaw)
+
+    # 5. Bridge Approach Checkpoints (strictly outside driving lanes!)
+    for b in WW2_BRIDGES:
+        rad = math.radians(b.yaw_deg)
+        ux, uz = math.sin(rad), math.cos(rad)
+        vx, vz = math.cos(rad), -math.sin(rad)
+        lat = b.half_w + 3.0
+        for sign in (-1.0, 1.0):
+            ax = b.cx + sign * (b.deck_half + 7.5) * ux
+            az = b.cz + sign * (b.deck_half + 7.5) * uz
+            add_imm("fh_crossing_sign", ax + lat * vx, az + lat * vz, b.yaw_deg if sign > 0 else b.yaw_deg + 180.0, y_off=0.0, allow_road=True)
+            add_imm("sandbg_6m", ax - lat * vx, az - lat * vz, b.yaw_deg + 90.0, y_off=0.0, allow_road=True)
+            add_imm("ammocrate_medium_3pcs", ax - (lat + 1.8) * vx, az - (lat + 1.8) * vz, b.yaw_deg, y_off=0.0, allow_road=True)
+            add_imm("barrel_green", ax + (lat + 1.5) * vx, az + (lat + 1.5) * vz, 0.0, y_off=0.50, allow_road=True)
+
+    # 6. Partisan Golovec HQ (-150, -680) & Zadvor Zica Camp (+360, -520)
+    for tpl, px, pz, pyaw, yoff in [
+        ("alliedtent",           -168.0, -708.0,  20.0, 0.0),
+        ("alliedtent_opensides", -130.0, -708.0, -15.0, 0.0),
+        ("ammocrate_medium_3pcs",-158.0, -700.0,  15.0, 0.0),
+        ("81mm_mortar_crate",    -140.0, -700.0,  40.0, 0.0),
+        ("barrel_green",         -174.0, -700.0,   0.0, 0.50),
+        ("common_2wheelscart1",  -124.0, -698.0, 110.0, 0.0),
+        ("alliedtent_opensides",  382.0, -504.0,  10.0, 0.0),
+        ("ammocrate_medium_3pcs", 374.0, -508.0, 175.0, 0.0),
+        ("barrel_green",          388.0, -510.0,   0.0, 0.50),
+    ]:
+        add_imm(tpl, px, pz, pyaw, y_off=yoff)
+
+    # 7. Rural Slovenian Farm Details (haystacks, wooden carts, garden fences beside barns/villages)
+    farm_props_added = 0
+    rural_cycle = ("bulge_haystack", "common_2wheelscart1", "common_donkey_cart", "france_gardenfence_10m")
+    for tpl_b, px_b, _, pz_b, pyaw_b, cx_b, cz_b, clear_r in ww2_buildings:
+        if farm_props_added >= 36:
+            break
+        if tpl_b not in ("barn_02_cls", "barn_03_cls", "ru_barn_01", "ru_barn_02", "ru_barn_03", "ru_barn_04_cls", "ru_barn_05", "farmhouse_01_cls"):
+            continue
+        ang = math.radians(pyaw_b + 90.0)
+        fx = cx_b + (clear_r + 5.5) * math.cos(ang)
+        fz = cz_b + (clear_r + 5.5) * math.sin(ang)
+        if hits_building(fx, fz, pad=2.0) or _hits_road_or_cp(fx, fz, pad=2.0):
+            continue
+        if sample_h(fx, fz) < SEA_WATER_LEVEL + 0.6:
+            continue
+        ptpl = rural_cycle[farm_props_added % len(rural_cycle)]
+        immersion_props.append((ptpl, fx, sample_h(fx, fz), fz, pyaw_b))
+        farm_props_added += 1
+
+    imm_added = 0
+    for tpl, px, py, pz, pyaw in immersion_props:
+        assert tpl.lower() in templates, f"Missing immersion server template: {tpl}"
+        assert tpl.lower() in client_meshes, f"Missing immersion client staticmesh: {tpl}"
+        emitted_templates.add(tpl.lower())
+        fort_lines.append(f"Object.create {tpl}")
+        fort_lines.append(f"Object.absolutePosition {px:.3f}/{py:.3f}/{pz:.3f}")
+        fort_lines.append(f"Object.rotation {pyaw:.1f}/0.0/0.0")
+        fort_lines.append("Object.layer 1")
+        imm_added += 1
+
+    fort_lines.append("\r\nrem *** May 1945 Ljubljana Zica Fortifications ***")
     added = 0
     for tpl, px, py, pz, pyaw in placements:
         assert tpl.lower() in templates, f"Missing FH2 static fortification template: {tpl}"
@@ -562,7 +802,8 @@ def build_ww2_static_objects(
         assert et in client_meshes, f"Emitted static missing from client .staticmesh archives: {et}"
 
     print(
-        f"   Added {added} May 1945 Zica fortification objects (skipped {skipped_wires} wires near buildings); "
+        f"   Added {bridge_count} bridge pieces + {imm_added} immersion props (incl. {farm_props_added} farm props) "
+        f"+ {added} Zica fortifications (skipped {skipped_wires} wires near buildings); "
         f"verified {len(emitted_templates)} unique static templates on server+client"
     )
     return (
@@ -1020,7 +1261,31 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         client_meshes,
         cp_positions=cp_positions,
         spawner_positions=spawner_positions + spawn_positions,
+        roads=v2_data["roads"],
+        rail_siding_spots=v2_data["rail_siding_spots"],
     )
+
+    # Clean visual Overgrowth.raw & Undergrowth.raw + re-bake WWII Lightmaps (cached across both variants!)
+    if "veg_lm_cache" not in v2_data:
+        with zipfile.ZipFile(V2_SRV, "r") as z_vs:
+            v2_og_raw = np.frombuffer(z_vs.read("Overgrowth/Overgrowth.raw"), dtype=np.uint8).reshape(1025, 1025)
+        with zipfile.ZipFile(V2_CLI, "r") as z_vc:
+            v2_ug_raw = np.frombuffer(z_vc.read("Undergrowth.raw"), dtype=np.uint8).reshape(1025, 1025)
+        og_clean_raw, ug_clean_raw, veg_stats = clean_visual_vegetation(
+            v2_og_raw, v2_ug_raw, hp, v2_data["roads"], bldg_footprints, cp_positions
+        )
+        print(f"   Cleaned visual vegetation: cleared {veg_stats['og_cleared_px']} Overgrowth px & {veg_stats['ug_cleared_px']} Undergrowth px")
+        lm_pack = rebake_ww2_lightmaps(
+            hp, v2_data["nx"], v2_data["ny"], v2_data["nz"], bldg_footprints, v2_data["cm_south_up"]
+        )
+        print(f"   Re-baked {len(lm_pack['lightmaps'])} Lightmaps + SimpleShadowmap + groundhemi from real WWII buildings & bridges")
+        v2_data["veg_lm_cache"] = {
+            "og_raw": og_clean_raw.tobytes(),
+            "ug_raw": ug_clean_raw.tobytes(),
+            "lm_pack": lm_pack,
+        }
+    vlc = v2_data["veg_lm_cache"]
+    ambient_con = build_ww2_ambient_objects(sample_h)
 
     # Control Point templates outside host guard (exact stock FH2 flagpole syntax)
     gpo.append("rem ********** Control Points **********")
@@ -1135,8 +1400,11 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
     skip_exact = {
         "init.con", "init.con.bak", "tmp.con", "clientarchives.con", "staticobjects.con",
         "sky.con", "terrain.con", "gameplayobjects.con", "ai/ai.ai", "ai/strategicareas.ai",
-        "overgrowth/overgrowthcollision.con",
+        "overgrowth/overgrowthcollision.con", "overgrowth/overgrowth.raw",
+        "heightmapprimary.raw", "heightmapprimary.mat", "compiledroads.con",
+        "ambientobjects.con", "simpleshadowmap.raw", "simpleshadowmapio.raw",
     }
+    compiled_roads_con = v2_data["compiled_roads_con"].replace("__LEVEL_ID__", level_id).encode("latin1")
     pruned_trees = 0
     with zipfile.ZipFile(V2_SRV, "r") as zin, zipfile.ZipFile(out_srv, "w", compression=zipfile.ZIP_DEFLATED) as zout:
         seen = set()
@@ -1154,8 +1422,19 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
             if og_key:
                 og_raw = z_og.read(og_key).decode("latin1").replace("slovenia_golovec_v2", level_id)
                 og_clean, pruned_trees = prune_overgrowth_collision(og_raw, bldg_footprints)
+                og_clean, pruned_road_trees = prune_trees_on_roads(og_clean, v2_data["roads"])
                 zout.writestr("Overgrowth/OvergrowthCollision.con", og_clean.encode("latin1"))
-        print(f"   Pruned {pruned_trees} OvergrowthCollision trees intersecting WWII building footprints")
+        print(
+            f"   Pruned {pruned_trees} OvergrowthCollision trees at buildings "
+            f"+ {pruned_road_trees} trees on roads/forest trails"
+        )
+        zout.writestr("Overgrowth/Overgrowth.raw", vlc["og_raw"])
+        zout.writestr("AmbientObjects.con", ambient_con)
+        zout.writestr("SimpleShadowmap.raw", vlc["lm_pack"]["simple_shadowmap"])
+        zout.writestr("SimpleShadowmapio.raw", vlc["lm_pack"]["simple_shadowmapio"])
+        zout.writestr("HeightmapPrimary.raw", v2_data["hp_u16"].tobytes())
+        zout.writestr("HeightmapPrimary.mat", v2_data["mat_u8"].tobytes())
+        zout.writestr("CompiledRoads.con", compiled_roads_con)
         zout.writestr("Init.con", init_con)
         zout.writestr("tmp.con", tmp_con)
         zout.writestr("ClientArchives.con", client_archives_con)
@@ -1197,23 +1476,45 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         "lowdetailtexture.dds",
         "terraindata.raw",
     }
+    # Replace terraindata.raw, Colormaps, Detailmaps, groundhemi, ingameMap & add real engine Roads/*_compiled.mesh
+    override_cli = {}
+    override_cli["terraindata.raw"] = v2_data["terraindata_raw"].replace(
+        b"Levels/slovenia_golovec_v2/", f"Levels/{level_id}/".encode("latin1")
+    )
+    assert override_cli["terraindata.raw"].count(f"Levels/{level_id}/".encode("latin1")) == 4
+    override_cli["groundhemi.dds"] = vlc["lm_pack"]["groundhemi_dds"]
+    override_cli["undergrowth.raw"] = vlc["ug_raw"]
+    override_cli["hud/minimap/ingamemap.dds"] = v2_data["ingamemap_dds"]
+    for k, bdata in v2_data["colormaps"].items():
+        override_cli[k.lower()] = (k, bdata)
+    for k, bdata in v2_data["detailmaps"].items():
+        override_cli[k.lower()] = (k, bdata)
+    for k, bdata in vlc["lm_pack"]["lightmaps"].items():
+        override_cli[k.lower()] = (k, bdata)
+
     with zipfile.ZipFile(V2_CLI, "r") as zin, zipfile.ZipFile(out_cli, "w", compression=zipfile.ZIP_STORED) as zout:
         seen_c = set()
         for item in zin.infolist():
             low = item.filename.lower().replace("\\", "/")
-            if low in seen_c:
+            if low in seen_c or low.startswith("roads/"):
                 continue
             if not (low in cli_allow_exact or low.startswith(cli_allow_prefixes)):
                 continue
             seen_c.add(low)
+            if low in override_cli:
+                val = override_cli[low]
+                if isinstance(val, tuple):
+                    zout.writestr(val[0], val[1])
+                else:
+                    zout.writestr(item.filename, val)
+                continue
             raw = zin.read(item.filename)
             if low.endswith((".con", ".cfg", ".tai", ".emi")):
                 raw = raw.decode("latin1").replace("slovenia_golovec_v2", level_id).encode("latin1")
-            elif low == "terraindata.raw":
-                needle = b"Levels/slovenia_golovec_v2/"
-                assert raw.count(needle) == 4, f"Expected 4 terraindata.raw path refs, got {raw.count(needle)}"
-                raw = raw.replace(needle, f"Levels/{level_id}/".encode("latin1"))
             zout.writestr(item, raw)
+        # Write any override keys not present in V2_CLI (e.g. fresh Roads/*_compiled.mesh)
+        for rel_road, mesh_bytes in v2_data["road_meshes"].items():
+            zout.writestr(rel_road, mesh_bytes)
         if "undergrowth.cfg" not in seen_c:
             with zipfile.ZipFile(V2_SRV, "r") as zsrv:
                 ug_key = next((n for n in zsrv.namelist() if n.lower() == "undergrowth.cfg"), None)
@@ -1415,12 +1716,63 @@ def main():
     print(f"Indexed {len(templates)} templates, {len(client_meshes)} client staticmeshes, and {len(incs)} .inc files")
 
     with zipfile.ZipFile(V2_SRV, "r") as z:
-        v2_data = {
-            "hp": np.frombuffer(z.read("HeightmapPrimary.raw"), dtype=np.uint16).reshape(1025, 1025) * 0.01,
-            "so": z.read("StaticObjects.con").decode("latin1"),
-            "sky": z.read("Sky.con"),
-            "terrain": z.read("Terrain.con").decode("latin1"),
-        }
+        hp_raw = np.frombuffer(z.read("HeightmapPrimary.raw"), dtype=np.uint16).reshape(1025, 1025) * 0.01
+        v2_so = z.read("StaticObjects.con").decode("latin1")
+        v2_sky = z.read("Sky.con")
+        v2_terrain = z.read("Terrain.con").decode("latin1")
+
+    print("Building 1945 Ljubljana road network, forest trails, rail spur & zero-hole bridge causeways...")
+    osm_cache_dir = os.path.join(WORKSPACE, ".osm_cache")
+    roads, road_net_stats = extract_ww2_road_network(osm_cache_dir, hp_raw, max_splines=450)
+    print(f"   Extracted {road_net_stats['spline_count']} splines ({road_net_stats['total_km']} km): {road_net_stats['km_by_surface']}")
+    hp_graded = grade_bridge_approaches_and_roads(hp_raw, roads)
+    rail_siding_spots = extract_rail_siding_spots(roads, hp_graded, count=4, min_spacing=14.0)
+    print(f"   Found {len(rail_siding_spots)} Papirnica Vevce rail siding spots for DRG freight wagons")
+
+    print("Synthesizing WWII terraindata.raw, clean 1945 Colormaps & Detailmaps (zero painted asphalt/lines)...")
+    t_assets = build_ww2_terrain_assets(WORKSPACE, V2_CLI, V2_SRV, hp_graded, roads)
+
+    # Verify zero holes at all 3 bridge approaches on quantized heightmap
+    sh_chk = make_height_sampler(t_assets["hp_m"])
+    for b in WW2_BRIDGES:
+        rad = math.radians(b.yaw_deg)
+        ux, uz = math.sin(rad), math.cos(rad)
+        lips = [sh_chk(b.cx + s * (b.deck_half + d) * ux, b.cz + s * (b.deck_half + d) * uz) for s in (-1.0, 1.0) for d in (0.0, 1.5, 3.0, 4.0)]
+        max_lip_err = max(abs(y - b.y_road) for y in lips)
+        print(f"   Bridge {b.name:28s}: y_road={b.y_road:.2f}m, lip_min={min(lips):.2f}m, lip_max={max(lips):.2f}m, max_err={max_lip_err:.3f}m")
+        assert max_lip_err <= 0.30, f"Bridge {b.name} approach hole/step: max_err={max_lip_err:.3f}m"
+
+    print("Compiling binary Refractor 2 Roads/*_compiled.mesh...")
+    compiled_roads_con, road_meshes, mesh_stats = build_ww2_compiled_roads(roads, t_assets["hp_m"])
+    print(f"   Compiled {mesh_stats['meshes']} road meshes ({mesh_stats['total_verts']} verts, {mesh_stats['total_tris']} tris, {mesh_stats['total_mb']} MB)")
+
+    # Verify every road template used in CompiledRoads.con exists in FH2 objects_server.zip
+    with zipfile.ZipFile(os.path.join(FH2_MOD, "objects_server.zip"), "r") as zos:
+        road_cons = {os.path.basename(n).lower() for n in zos.namelist() if n.lower().startswith("roads/") and n.lower().endswith("_compiled.con")}
+    for rtpl in set(re.findall(r"^object\.create\s+(\S+)", compiled_roads_con, re.M)):
+        assert f"{rtpl.lower()}_compiled.con" in road_cons, f"Missing FH2 road template: {rtpl}_compiled.con"
+
+    v2_data = {
+        "hp": t_assets["hp_m"],
+        "hp_u16": t_assets["hp_u16"],
+        "nx": t_assets["nx"],
+        "ny": t_assets["ny"],
+        "nz": t_assets["nz"],
+        "mat_u8": t_assets["mat_u8"],
+        "terraindata_raw": t_assets["terraindata_raw"],
+        "colormaps": t_assets["colormaps"],
+        "detailmaps": t_assets["detailmaps"],
+        "cm_south_up": t_assets["cm_south_up"],
+        "groundhemi_dds": t_assets["groundhemi_dds"],
+        "ingamemap_dds": t_assets["ingamemap_dds"],
+        "compiled_roads_con": compiled_roads_con,
+        "road_meshes": road_meshes,
+        "roads": roads,
+        "rail_siding_spots": rail_siding_spots,
+        "so": v2_so,
+        "sky": v2_sky,
+        "terrain": v2_terrain,
+    }
 
     variants = [
         {
