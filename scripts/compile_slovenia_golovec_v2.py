@@ -44,8 +44,8 @@ ORIGIN_N_V2 = 99466.0 + V2_DZ0
 # sized to span the true 1:1 40-45 m river width:
 # (name, bridge_type, cx, cz, yaw_deg, y_road, half_span_m)
 LJUBLJANICA_BRIDGES = [
-    ("Fuzine_Castle_Bridge", "stone_2", -232.0, 576.8, 116.0, 272.50, 19.65),
-    ("Vevce_Bridge", "woodsteel_5", -97.4, 591.0, 6.8, 273.60, 25.00),
+    ("Fuzine_Castle_Bridge", "stone_1", -232.0, 576.8, 116.0, 272.50, 9.827),
+    ("Vevce_Bridge", "woodsteel_4", -97.4, 591.0, 6.8, 273.60, 20.00),
     ("Zadvor_Vevce_South_Bridge", "stone_2", 358.0, -72.0, 12.0, 272.30, 19.65),
 ]
 
@@ -1346,19 +1346,24 @@ def main():
             )
             bridge_obj_count += 1
 
-        if b_type == "stone_2":
+        if b_type == "stone_1":
+            seg_y = by_road - 4.67
+            add_bridge_part("lrg_stonebridge_head", -9.827, seg_y, yaw_opp)
+            add_bridge_part("lrg_stonebridge", 0.00, seg_y, byaw)
+            add_bridge_part("lrg_stonebridge_head", 9.827, seg_y, byaw)
+        elif b_type == "stone_2":
             seg_y = by_road - 4.67
             add_bridge_part("lrg_stonebridge_head", -19.65, seg_y, yaw_opp)
             add_bridge_part("lrg_stonebridge", -9.825, seg_y, byaw)
             add_bridge_part("lrg_stonebridge", 9.825, seg_y, byaw)
             add_bridge_part("lrg_stonebridge_head", 19.65, seg_y, byaw)
-        elif b_type == "woodsteel_5":
+        elif b_type == "woodsteel_4":
             seg_y = by_road
             head_y = by_road - 4.90
-            add_bridge_part("woodsteel_bridge_head", -25.00, head_y, yaw_opp)
-            for d_seg in (-20.0, -10.0, 0.0, 10.0, 20.0):
+            add_bridge_part("woodsteel_bridge_head", -20.00, head_y, yaw_opp)
+            for d_seg in (-15.0, -5.0, 5.0, 15.0):
                 add_bridge_part("woodsteel_bridge_segment", d_seg, seg_y, byaw)
-            add_bridge_part("woodsteel_bridge_head", 25.00, head_y, byaw)
+            add_bridge_part("woodsteel_bridge_head", 20.00, head_y, byaw)
 
     infra_count = 0
     so_lines.append("rem *** Curated OSM Infrastructure & Slovenian Landmarks ***")
