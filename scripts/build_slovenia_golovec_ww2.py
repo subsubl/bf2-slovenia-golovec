@@ -42,9 +42,10 @@ SEA_WATER_LEVEL = 269.50
 
 sys.path.insert(0, os.path.join(WORKSPACE, "scripts"))
 from compile_slovenia_golovec_v2 import make_dxt5_dds
-from ww2_osm_buildings import generate_ww2_osm_buildings
+from ww2_osm_buildings import WW2_CATALOG, generate_ww2_osm_buildings
 from ww2_engine_roads import (
     SURFACE_SPECS,
+    _resample_polyline,
     WW2_BRIDGES,
     build_ww2_compiled_roads,
     extract_rail_siding_spots,
@@ -152,8 +153,29 @@ def make_axis_balkenkreuz_image(w: int, h: int, cloth_shade: bool = False) -> Im
     return img
 
 
+def _recolor_cloth_to_partisan_olive(img_rgba: Image.Image, has_skin: bool = False) -> np.ndarray:
+    """Shift Soviet yellow-khaki cloth to May 1945 Yugoslav Partisan olive-drab / grey-green wool."""
+    arr = np.array(img_rgba.convert("RGBA"), dtype=np.float32)
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    max_rgb = np.maximum(np.maximum(r, g), b)
+    cloth = (r > b + 6.0) & (max_rgb >= 28.0)
+    if has_skin:
+        skin = (r - g > 14.0) & (r > 82.0)
+        cloth = cloth & (~skin)
+
+    # Cool Yugoslav Partisan olive-drab wool (dampens yellow-tan R, boosts olive G, balances B)
+    r_new = np.clip(0.70 * r + 0.14 * g, 0.0, 255.0)
+    g_new = np.clip(0.92 * g + 0.12 * r, 0.0, 255.0)
+    b_new = np.clip(0.88 * b + 0.16 * g, 0.0, 255.0)
+
+    arr[:, :, 0] = np.where(cloth, r_new, r)
+    arr[:, :, 1] = np.where(cloth, g_new, g)
+    arr[:, :, 2] = np.where(cloth, b_new, b)
+    return arr.astype(np.uint8)
+
+
 def build_custom_flag_archives(out_dir: str):
-    """Build per-level custom_client.zip & custom_menu_client.zip with Partisan & Axis flags."""
+    """Build per-level custom_client.zip (flags + Yugoslav Partisan uniforms) & custom_menu_client.zip."""
     with zipfile.ZipFile(os.path.join(FH2_MOD, "objects_statics_client_common.zip"), "r") as z:
         flag4_base = np.array(Image.open(io.BytesIO(z.read("StaticObjects/common/textures/flag4_c.dds"))).convert("RGBA"))
         flag2_base = np.array(Image.open(io.BytesIO(z.read("StaticObjects/common/textures/flag2_c.dds"))).convert("RGBA"))
@@ -163,10 +185,19 @@ def build_custom_flag_archives(out_dir: str):
     flag2_mod = flag2_base.copy()
     flag2_mod[0:288, :, :] = np.array(make_axis_balkenkreuz_image(512, 288, cloth_shade=True))
 
+    # Recolor May 1945 Partisan 3P uniform (ru_late_c.dds) & 1P sleeves (ru_1p_c.dds)
+    with zipfile.ZipFile(os.path.join(FH2_MOD, "objects_client_soldiers_2.zip"), "r") as zs2:
+        ru_late_im = Image.open(io.BytesIO(zs2.read("Soldiers/RE/Textures/ru_late_c.dds"))).convert("RGBA")
+        ru_1p_im = Image.open(io.BytesIO(zs2.read("Soldiers/RE/Textures/ru_1p_c.dds"))).convert("RGBA")
+    yu_late_rgba = _recolor_cloth_to_partisan_olive(ru_late_im, has_skin=False)
+    yu_1p_rgba = _recolor_cloth_to_partisan_olive(ru_1p_im, has_skin=True)
+
     custom_cli_path = os.path.join(out_dir, "custom_client.zip")
     with zipfile.ZipFile(custom_cli_path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr("staticobjects/common/textures/flag4_c.dds", make_dxt5_dds(flag4_mod))
         z.writestr("staticobjects/common/textures/flag2_c.dds", make_dxt5_dds(flag2_mod))
+        z.writestr("soldiers/re/textures/ru_late_c.dds", make_dxt5_dds(yu_late_rgba))
+        z.writestr("soldiers/re/textures/ru_1p_c.dds", make_dxt5_dds(yu_1p_rgba))
 
     yu_96 = make_bgra8888_dds(make_partisan_flag_image(96, 96, cloth_shade=False))
     ax_96 = make_bgra8888_dds(make_axis_balkenkreuz_image(96, 96, cloth_shade=False))
@@ -175,13 +206,51 @@ def build_custom_flag_archives(out_dir: str):
 
     custom_menu_path = os.path.join(out_dir, "custom_menu_client.zip")
     with zipfile.ZipFile(custom_menu_path, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        z.writestr("HUD/Texture/Ingame/Flags/Icons/Hud/Score/RU/scoreBoard_Flag.dds", yu_96)
-        z.writestr("HUD/Texture/Ingame/Flags/Icons/Hud/Score/DE/scoreBoard_Flag.dds", ax_96)
-        for name in ("miniMap_CP.dds", "miniMap_CPBase.dds", "miniMap_Flag.dds"):
-            z.writestr(f"HUD/Texture/Ingame/Flags/Icons/Minimap/RU/{name}", yu_64)
-            z.writestr(f"HUD/Texture/Ingame/Flags/Icons/Minimap/DE/{name}", ax_64)
+        for team_code, b96, b64 in (("YU", yu_96, yu_64), ("RU", yu_96, yu_64), ("DE", ax_96, ax_64)):
+            z.writestr(f"HUD/Texture/Ingame/Flags/Icons/Hud/Score/{team_code}/scoreBoard_Flag.dds", b96)
+            for name in ("miniMap_CP.dds", "miniMap_CPBase.dds", "miniMap_Flag.dds"):
+                z.writestr(f"HUD/Texture/Ingame/Flags/Icons/Minimap/{team_code}/{name}", b64)
+        for name in ("miniMap_CP.dds", "miniMap_CPBase.dds"):
+            z.writestr(f"Nametag/YU/{name}", yu_64)
+        # Copy Polish commorose icons into YU so custom team "YU" has complete HUD commorose assets
+        with zipfile.ZipFile(os.path.join(FH2_MOD, "menu_client.zip"), "r") as zm:
+            for n in zm.namelist():
+                nl = n.lower().replace("\\", "/")
+                if nl.startswith("hud/texture/ingame/communication/fh2rose/pl/"):
+                    z.writestr("HUD/Texture/Ingame/Communication/FH2Rose/yu/" + os.path.basename(n), zm.read(n))
 
     return custom_cli_path, custom_menu_path
+
+
+def build_yu_kit_includes(team1_kits: list[tuple[int, str, str, str, str]]) -> dict[str, bytes]:
+    """Create level-local YU_*.inc kit wrappers inside server.zip with Yugoslav HUD kit names."""
+    out: dict[str, bytes] = {}
+    with zipfile.ZipFile(os.path.join(FH2_MOD, "objects_server.zip"), "r") as zs:
+        srv_map = {n.lower().replace("\\", "/"): n for n in zs.namelist()}
+        for _, yu_kit, _, src_inc, _ in team1_kits:
+            src_re = "kits/re/re_" + yu_kit[3:].lower() + ".inc"
+            txt = zs.read(srv_map[src_re]).decode("latin1")
+            src_kit_name = "RE_" + yu_kit[3:]
+            txt = re.sub(
+                rf"ObjectTemplate\.create\s+Kit\s+{re.escape(src_kit_name)}\b",
+                f"ObjectTemplate.create Kit {yu_kit}",
+                txt,
+                flags=re.I,
+            )
+            txt = re.sub(
+                r"include\s+\.\./geoms\.con",
+                "include ../../objects/Kits/geoms.con",
+                txt,
+                flags=re.I,
+            )
+            txt = re.sub(
+                r'ObjectTemplate\.vehicleHud\.hudName\s+"[^"]+"',
+                f'ObjectTemplate.vehicleHud.hudName\t\t"HUD_TEXT_MENU_SPAWN_KIT_{yu_kit.upper()}"',
+                txt,
+                flags=re.I,
+            )
+            out[src_inc] = txt.encode("latin1")
+    return out
 
 
 def find_mounted_template_names() -> tuple[set[str], set[str]]:
@@ -579,7 +648,44 @@ def build_ww2_static_objects(
         if py >= SEA_WATER_LEVEL + 0.35:
             add_placed(tpl, px, py, pz, pyaw)
 
-    # 2. Segmented Zica barbed-wire perimeter arc with intentional assault gaps
+    # Spatial grid of road corridors (used by wire, props & yards so nothing blocks drivable roads)
+    from collections import defaultdict
+    _rcell = 32.0
+    _rgrid: dict = defaultdict(list)
+    for _surf, _rpts, _ in (roads or []):
+        _hw = 0.5 * SURFACE_SPECS[_surf][1]
+        for _i in range(len(_rpts) - 1):
+            _x0, _z0 = _rpts[_i]
+            _x1, _z1 = _rpts[_i + 1]
+            _seg = (_x0, _z0, _x1, _z1, _hw)
+            for _gx in range(int(math.floor((min(_x0, _x1) - 10.0) / _rcell)), int(math.floor((max(_x0, _x1) + 10.0) / _rcell)) + 1):
+                for _gz in range(int(math.floor((min(_z0, _z1) - 10.0) / _rcell)), int(math.floor((max(_z0, _z1) + 10.0) / _rcell)) + 1):
+                    _rgrid[(_gx, _gz)].append(_seg)
+
+    def _road_clear_dist(px: float, pz: float) -> float:
+        """Distance (m) from a point to the nearest road/trail/rail EDGE (99 if none within ~10 m)."""
+        best = 99.0
+        for x0, z0, x1, z1, hw in _rgrid.get((int(math.floor(px / _rcell)), int(math.floor(pz / _rcell))), ()):
+            dx, dz = x1 - x0, z1 - z0
+            l2 = dx * dx + dz * dz
+            t = 0.0 if l2 < 1e-9 else max(0.0, min(1.0, ((px - x0) * dx + (pz - z0) * dz) / l2))
+            d = math.hypot(px - (x0 + t * dx), pz - (z0 + t * dz)) - hw
+            if d < best:
+                best = d
+        return best
+
+    def _hits_road_or_cp(px: float, pz: float, pad: float = 2.0) -> bool:
+        for cx_p, cz_p in cp_positions:
+            if (px - cx_p) ** 2 + (pz - cz_p) ** 2 < (8.0 + pad) ** 2:
+                return True
+        for sx_p, sz_p in spawner_positions:
+            if (px - sx_p) ** 2 + (pz - sz_p) ** 2 < (4.5 + pad) ** 2:
+                return True
+        return _road_clear_dist(px, pz) < pad
+
+    # 2. Zica barbed-wire belts: contiguous 9 m `barbedfence2` panels laid END-TO-END along each smoothed arc
+    #    (panel long axis = local X, so yaw = bearing - 90), a staggered 2nd depth row, deliberate 2-panel
+    #    (~18 m, vehicle-wide) assault gaps funnelled by `barbedfence3` wings + mine signs.
     wire_arcs = [
         [(-340.0, 440.0), (-290.0, 465.0), (-245.0, 488.0), (-145.0, 495.0), (-85.0, 470.0)],
         [(180.0, -595.0), (225.0, -590.0), (275.0, -582.0), (315.0, -578.0)],
@@ -587,36 +693,77 @@ def build_ww2_static_objects(
         [(260.0, -180.0), (295.0, -172.0)],
         [(395.0, -155.0), (435.0, -148.0)],
     ]
-    wire_idx = 0
+    WIRE_PITCH = 8.8
     skipped_wires = 0
+    wire_panels = 0
+    wire_gaps = 0
+    wire_xy: list[tuple[float, float]] = []
     for arc in wire_arcs:
-        for i in range(len(arc) - 1):
-            x0, z0 = arc[i]
-            x1, z1 = arc[i + 1]
-            dx, dz = x1 - x0, z1 - z0
-            dist = math.hypot(dx, dz)
-            yaw = math.degrees(math.atan2(dx, dz))
-            steps = max(2, int(round(dist / 14.0)))
-            for s in range(steps):
-                if wire_idx % 6 == 4:
-                    wire_idx += 1
+        dense = _resample_polyline(arc, step=WIRE_PITCH)
+        chords = []
+        for k in range(len(dense) - 1):
+            (ax, az), (bx, bz) = dense[k], dense[k + 1]
+            cl = math.hypot(bx - ax, bz - az)
+            if cl < 4.0:
+                continue
+            chords.append((ax, az, bx, bz, (bx - ax) / cl, (bz - az) / cl))
+        arc_len = sum(math.hypot(c[2] - c[0], c[3] - c[1]) for c in chords)
+        use_gaps = arc_len >= 90.0
+        gap_ks = {k for k in range(len(chords)) if use_gaps and k % 9 in (4, 5)}
+        n_rows = 2 if arc_len >= 80.0 else 1
+        for row in range(n_rows):
+            valid = []
+            for k, (ax, az, bx, bz, ux, uz) in enumerate(chords):
+                nx_, nz_ = -uz, ux
+                if nz_ < -0.3 or (abs(nz_) <= 0.3 and nx_ < 0):
+                    nx_, nz_ = -nx_, -nz_
+                off = 2.4 * row
+                pts_chk = [((ax + bx) * 0.5 + nx_ * off, (az + bz) * 0.5 + nz_ * off),
+                           (ax + nx_ * off, az + nz_ * off), (bx + nx_ * off, bz + nz_ * off)]
+                ok = k not in gap_ks
+                if ok:
+                    for qx, qz in pts_chk:
+                        if (sample_h(qx, qz) < SEA_WATER_LEVEL + 0.35 or hits_building(qx, qz, pad=1.0)
+                                or _road_clear_dist(qx, qz) < 1.5
+                                or _hits_road_or_cp(qx, qz, pad=1.0)):
+                            ok = False
+                            skipped_wires += 1
+                            break
+                valid.append(ok)
+            # Drop isolated single panels (a lone panel between obstacles looks like a stray piece)
+            for k in range(len(valid)):
+                if valid[k] and not ((k > 0 and valid[k - 1]) or (k + 1 < len(valid) and valid[k + 1])):
+                    valid[k] = False
+            for k, (ax, az, bx, bz, ux, uz) in enumerate(chords):
+                if not valid[k]:
                     continue
-                t = (s + 0.5) / steps
-                wx, wz = x0 + dx * t, z0 + dz * t
-                if hits_building(wx, wz, pad=1.0):
-                    skipped_wires += 1
-                    wire_idx += 1
-                    continue
-                wy = sample_h(wx, wz)
-                if wy >= SEA_WATER_LEVEL + 0.35:
-                    tpl = "barbedfence2" if (wire_idx % 2 == 0) else "barbedfence3"
-                    add_placed(tpl, wx, wy, wz, yaw)
-                    if wire_idx % 5 == 0:
-                        mx, mz = wx + 1.5, wz - 4.0
-                        my = sample_h(mx, mz)
-                        if my >= SEA_WATER_LEVEL + 0.35 and not hits_building(mx, mz, pad=0.5):
-                            add_placed("common_minesignal_german", mx, my, mz, yaw)
-                wire_idx += 1
+                nx_, nz_ = -uz, ux
+                if nz_ < -0.3 or (abs(nz_) <= 0.3 and nx_ < 0):
+                    nx_, nz_ = -nx_, -nz_
+                off = 2.4 * row
+                mx, mz = (ax + bx) * 0.5 + nx_ * off, (az + bz) * 0.5 + nz_ * off
+                hy = min(sample_h(mx, mz), sample_h(ax + nx_ * off, az + nz_ * off), sample_h(bx + nx_ * off, bz + nz_ * off))
+                yaw = math.degrees(math.atan2(ux, uz)) - 90.0
+                add_placed("barbedfence2", mx, hy, mz, yaw)
+                wire_xy.append((mx, mz))
+                wire_panels += 1
+                if row == 0:
+                    # Mine sign every 4th panel on the enemy (front) side
+                    if k % 4 == 1:
+                        sx, sz = mx - nx_ * 4.0, mz - nz_ * 4.0
+                        if sample_h(sx, sz) >= SEA_WATER_LEVEL + 0.35 and not hits_building(sx, sz, pad=0.5):
+                            add_placed("common_minesignal_german", sx, sample_h(sx, sz), sz, yaw + 90.0)
+                    # Assault-gap funnel wings + flank mine signs
+                    for nb, ex, ez in ((k - 1, ax, az), (k + 1, bx, bz)):
+                        if nb in gap_ks:
+                            wx_, wz_ = ex + nx_ * 2.9, ez + nz_ * 2.9
+                            if sample_h(wx_, wz_) >= SEA_WATER_LEVEL + 0.35 and not hits_building(wx_, wz_, pad=0.8):
+                                add_placed("barbedfence3", wx_, sample_h(wx_, wz_), wz_, math.degrees(math.atan2(nx_, nz_)))
+                                wire_xy.append((wx_, wz_))
+                            fx, fz = ex - nx_ * 2.5, ez - nz_ * 2.5
+                            if sample_h(fx, fz) >= SEA_WATER_LEVEL + 0.35 and not hits_building(fx, fz, pad=0.5):
+                                add_placed("common_minesignal_german", fx, sample_h(fx, fz), fz, yaw + 90.0)
+                            wire_gaps += 1
 
     # 3. Anti-tank hedgehogs, dragon's teeth & sandbags flanking bridge approaches
     for tpl, px, pz, pyaw in [
@@ -651,27 +798,6 @@ def build_ww2_static_objects(
         bridge_count += 1
 
     fort_lines.append("\r\nrem *** May 1945 Ljubljana Landmarks, Rail Freight, Checkpoints & Rural Props ***")
-    def _hits_road_or_cp(px: float, pz: float, pad: float = 2.0) -> bool:
-        for cx_p, cz_p in cp_positions:
-            if (px - cx_p) ** 2 + (pz - cz_p) ** 2 < (8.0 + pad) ** 2:
-                return True
-        for sx_p, sz_p in spawner_positions:
-            if (px - sx_p) ** 2 + (pz - sz_p) ** 2 < (4.5 + pad) ** 2:
-                return True
-        if roads:
-            for surf, pts, _ in roads:
-                hc = 0.5 * SURFACE_SPECS[surf][1] + pad
-                hc2 = hc * hc
-                for i in range(len(pts) - 1):
-                    x0, z0 = pts[i]
-                    x1, z1 = pts[i + 1]
-                    dx, dz = x1 - x0, z1 - z0
-                    l2 = dx * dx + dz * dz
-                    t = 0.0 if l2 < 1e-9 else max(0.0, min(1.0, ((px - x0) * dx + (pz - z0) * dz) / l2))
-                    if (px - (x0 + t * dx)) ** 2 + (pz - (z0 + t * dz)) ** 2 < hc2:
-                        return True
-        return False
-
     immersion_props: list[tuple[str, float, float, float, float]] = []
 
     def add_imm(tpl: str, px: float, pz: float, yaw: float, y_off: float = 0.0, allow_road: bool = False):
@@ -708,8 +834,14 @@ def build_ww2_static_objects(
     add_imm("bunkerbox",     urh_x + 26.0, urh_z + 10.0, 45.0)
     for dx, dz, syaw in [(20.0, 14.0, 35.0), (29.0, 6.0, 60.0), (24.0, 18.0, 20.0)]:
         add_imm("sandbg_6m", urh_x + dx, urh_z + dz, syaw)
-    for dx, dz, wyaw in [(32.0, 16.0, 30.0), (36.0, 6.0, 65.0), (26.0, 23.0, 15.0), (18.0, 26.0, 5.0)]:
-        add_imm("barbedfence2", urh_x + dx, urh_z + dz, wyaw)
+    # Contiguous 3-panel barbed-wire line (end-to-end, aligned) across the hill approach
+    _wx0, _wz0, _wx1, _wz1 = urh_x + 16.0, urh_z + 27.0, urh_x + 37.0, urh_z + 7.0
+    _wl = math.hypot(_wx1 - _wx0, _wz1 - _wz0)
+    _wux, _wuz = (_wx1 - _wx0) / _wl, (_wz1 - _wz0) / _wl
+    _wyaw = math.degrees(math.atan2(_wux, _wuz)) - 90.0
+    for _k in range(3):
+        _t = (_k + 0.5) * (_wl / 3.0)
+        add_imm("barbedfence2", _wx0 + _wux * _t, _wz0 + _wuz * _t, _wyaw)
 
     # 3. Kapela sv. Mihaela / Sostro Cemetery (+388.3, -825.8)
     mih_x, mih_z = 388.3, -825.8
@@ -752,24 +884,119 @@ def build_ww2_static_objects(
     ]:
         add_imm(tpl, px, pz, pyaw, y_off=yoff)
 
-    # 7. Rural Slovenian Farm Details (haystacks, wooden carts, garden fences beside barns/villages)
+    # 7. Rural Slovenian village yards: every barn/farmhouse gets a working farmyard; ~40% of village houses get a
+    #    rear yard (firewood, hay, carts, barrels, bicycle) plus an optional garden fence. Yards are placed on the
+    #    side FARTHEST from roads, never on roads/CPs/spawners/wire/other buildings, and clear their own vegetation.
     farm_props_added = 0
-    rural_cycle = ("bulge_haystack", "common_2wheelscart1", "common_donkey_cart", "france_gardenfence_10m")
-    for tpl_b, px_b, _, pz_b, pyaw_b, cx_b, cz_b, clear_r in ww2_buildings:
-        if farm_props_added >= 36:
+    n_bldg = len(ww2_buildings)
+    bxy = np.array([(b[5], b[6], b[7]) for b in ww2_buildings], dtype=np.float64) if n_bldg else np.zeros((0, 3))
+
+    def _hits_other_bldg(px: float, pz: float, pad: float, self_idx: int) -> bool:
+        if n_bldg == 0:
+            return False
+        d2 = (bxy[:, 0] - px) ** 2 + (bxy[:, 1] - pz) ** 2
+        d2[self_idx] = 1e12
+        return bool(np.any(d2 < (bxy[:, 2] + pad) ** 2))
+
+    # name: (spacing radius m, y_off)
+    YARD_PROPS = {
+        "firewood": (1.6, 0.0), "barrel_green": (0.8, 0.50), "bicycle": (1.2, 0.0),
+        "common_2wheelscart1": (1.8, 0.0), "haystack_small1": (2.4, 0.0), "hayrack": (1.6, 0.0),
+        "haystack": (2.2, 0.0), "bulge_haystack": (3.4, 0.0), "common_donkey_cart": (2.4, 0.0),
+    }
+    HOUSE_YARD = ("firewood", "barrel_green", "bicycle", "common_2wheelscart1", "haystack_small1", "hayrack", "firewood")
+    FARM_YARD = ("bulge_haystack", "haystack", "hayrack", "common_donkey_cart", "common_2wheelscart1", "firewood", "haystack_small1")
+    for tpl_p in YARD_PROPS:
+        assert tpl_p in templates and tpl_p in client_meshes, f"Missing yard prop {tpl_p}"
+    assert "france_gardenfence_10m" in templates and "france_gardenfence_10m" in client_meshes
+
+    yard_xy: list[tuple[float, float, float]] = []
+    new_footprints: list[tuple[float, float, float]] = []
+    fence_added = 0
+
+    def _yard_ok(px: float, pz: float, r: float, self_idx: int) -> bool:
+        if abs(px) > 940.0 or abs(pz) > 940.0:
+            return False
+        if sample_h(px, pz) < SEA_WATER_LEVEL + 0.8:
+            return False
+        if _hits_other_bldg(px, pz, r + 0.8, self_idx) or _hits_road_or_cp(px, pz, pad=r + 1.2):
+            return False
+        for wx_, wz_ in wire_xy:
+            if (px - wx_) ** 2 + (pz - wz_) ** 2 < (r + 4.0) ** 2:
+                return False
+        for qx, qz, qr in yard_xy:
+            if (px - qx) ** 2 + (pz - qz) ** 2 < (r + qr + 0.6) ** 2:
+                return False
+        return True
+
+    for idx, (tpl_b, _, _, _, pyaw_b, cx_b, cz_b, clear_r) in enumerate(ww2_buildings):
+        if farm_props_added >= 520:
             break
-        if tpl_b not in ("barn_02_cls", "barn_03_cls", "ru_barn_01", "ru_barn_02", "ru_barn_03", "ru_barn_04_cls", "ru_barn_05", "farmhouse_01_cls"):
+        spec_b = WW2_CATALOG.get(tpl_b.lower())
+        if spec_b is None:
             continue
-        ang = math.radians(pyaw_b + 90.0)
-        fx = cx_b + (clear_r + 5.5) * math.cos(ang)
-        fz = cz_b + (clear_r + 5.5) * math.sin(ang)
-        if hits_building(fx, fz, pad=2.0) or _hits_road_or_cp(fx, fz, pad=2.0):
+        is_farm = spec_b.category == "barn" or tpl_b == "farmhouse_01_cls"
+        if not is_farm and spec_b.category != "house":
             continue
-        if sample_h(fx, fz) < SEA_WATER_LEVEL + 0.6:
+        h = (idx * 2654435761 + 97) & 0xFFFFFFFF
+        if not is_farm and (h >> 8) % 100 >= 40:
             continue
-        ptpl = rural_cycle[farm_props_added % len(rural_cycle)]
-        immersion_props.append((ptpl, fx, sample_h(fx, fz), fz, pyaw_b))
-        farm_props_added += 1
+        yr = math.radians(pyaw_b)
+        ex = (math.cos(yr), -math.sin(yr))
+        ez = (math.sin(yr), math.cos(yr))
+        hx, hz = 0.5 * spec_b.w_x, 0.5 * spec_b.d_z
+        best = None
+        for (vx, vz), half in ((ez, hz), ((-ez[0], -ez[1]), hz), (ex, hx), ((-ex[0], -ex[1]), hx)):
+            px, pz = cx_b + vx * (half + 4.4), cz_b + vz * (half + 4.4)
+            if not _yard_ok(px, pz, 1.0, idx):
+                continue
+            score = min(_road_clear_dist(px, pz), 40.0)
+            if best is None or score > best[0]:
+                best = (score, vx, vz, half)
+        if best is None:
+            continue
+        _, vx, vz, half = best
+        tx, tz = -vz, vx  # tangent along the yard side
+        n_props = 3 if is_farm else (2 if (h >> 4) % 3 == 0 else 1)
+        pool = FARM_YARD if is_farm else HOUSE_YARD
+        for j in range(n_props):
+            tpl_p = pool[((h >> (3 * j + 12)) + j) % len(pool)]
+            r_p, y_off = YARD_PROPS[tpl_p]
+            lat = (j - 0.5 * (n_props - 1)) * (r_p * 2.0 + 2.2)
+            out = half + 4.4 + (1.2 if j % 2 else 0.0) + (r_p * 0.4)
+            px = cx_b + vx * out + tx * lat
+            pz = cz_b + vz * out + tz * lat
+            if not _yard_ok(px, pz, r_p, idx):
+                continue
+            yaw_p = (h >> (5 * j)) % 360
+            immersion_props.append((tpl_p, px, sample_h(px, pz) + y_off, pz, float(yaw_p)))
+            yard_xy.append((px, pz, r_p))
+            if tpl_p != "barrel_green":
+                new_footprints.append((px, pz, max(1.4, r_p)))
+            farm_props_added += 1
+        # Garden fence along the outer edge of village-house yards (10 m panel, origin is at the panel end)
+        if not is_farm and (h >> 16) % 2 == 0:
+            fcx = cx_b + vx * (half + 12.5)
+            fcz = cz_b + vz * (half + 12.5)
+            ends_ok = all(
+                not _hits_other_bldg(fcx + tx * s, fcz + tz * s, 1.0, idx)
+                and not _hits_road_or_cp(fcx + tx * s, fcz + tz * s, pad=1.5)
+                and sample_h(fcx + tx * s, fcz + tz * s) >= SEA_WATER_LEVEL + 0.8
+                for s in (-4.8, 0.0, 4.8)
+            )
+            if ends_ok and _yard_ok(fcx, fcz, 2.0, idx):
+                fyaw = math.degrees(math.atan2(-tz, tx))
+                fr = math.radians(fyaw)
+                ox = fcx + 4.75 * math.cos(fr) - 0.02 * math.sin(fr)
+                oz = fcz - 4.75 * math.sin(fr) - 0.02 * math.cos(fr)
+                if sample_h(ox, oz) >= SEA_WATER_LEVEL + 0.8:
+                    immersion_props.append(("france_gardenfence_10m", ox, sample_h(fcx, fcz), oz, fyaw))
+                    yard_xy.append((fcx, fcz, 2.0))
+                    fence_added += 1
+                    farm_props_added += 1
+
+    # Let vegetation clearing + overgrowth pruning + lightmap contact shadows see the new yard props
+    bldg_footprints.extend(new_footprints)
 
     imm_added = 0
     for tpl, px, py, pz, pyaw in immersion_props:
@@ -802,8 +1029,8 @@ def build_ww2_static_objects(
         assert et in client_meshes, f"Emitted static missing from client .staticmesh archives: {et}"
 
     print(
-        f"   Added {bridge_count} bridge pieces + {imm_added} immersion props (incl. {farm_props_added} farm props) "
-        f"+ {added} Zica fortifications (skipped {skipped_wires} wires near buildings); "
+        f"   Added {bridge_count} bridge pieces + {imm_added} immersion props (incl. {farm_props_added} village-yard farm props, {fence_added} garden fences) "
+        f"+ {added} Zica fortifications ({wire_panels} wire panels, {wire_gaps} assault-gap flanks, skipped {skipped_wires} wire checks near buildings/roads/water); "
         f"verified {len(emitted_templates)} unique static templates on server+client"
     )
     return (
@@ -909,7 +1136,7 @@ def generate_ww2_loadmap(src_png: str, out_dir: str, cps: list, title: str, subt
             mm.save(os.path.join(out_dir, f"{mode}_{sz}_menumap.png"))
 
 
-def write_utxt_localization(level_id: str, display_name: str, briefing: str, cps: list):
+def write_utxt_localization(level_id: str, display_name: str, briefing: str, cps: list, kit_labels: list[tuple[str, str]]):
     """Write dedicated UTF-16LE BOM localization file into FH2 localization/english/."""
     loc_dir = os.path.join(FH2_MOD, "localization", "english")
     os.makedirs(loc_dir, exist_ok=True)
@@ -917,7 +1144,12 @@ def write_utxt_localization(level_id: str, display_name: str, briefing: str, cps
     entries = [
         (f"HUD_LEVELNAME_{level_id}", display_name),
         (f"LOADINGSCREEN_MAPDESCRIPTION_{level_id}", briefing),
+        ("HUD_TEAMNAME_YU", "YUGOSLAV PARTISANS"),
+        ("ARMY_YU", "Yugoslav Partisans (NOVJ)"),
+        ("EOR_winningteam_YU", "YUGOSLAV PARTISANS WON THE BATTLE"),
     ]
+    for yu_kit, label in kit_labels:
+        entries.append((f"HUD_TEXT_MENU_SPAWN_KIT_{yu_kit.upper()}", label))
     for _, cp_key, label, _, _, _ in cps:
         entries.append((cp_key, label))
     content = "\r\n".join(f"{k}\x1b\x1b{v}\x1b\x1b" for k, v in entries) + "\r\n"
@@ -944,14 +1176,15 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         r = int(round((wz + 1024.0) / 2.0))
         return float(hp[max(0, min(1024, r)), max(0, min(1024, c))])
 
+    # Warm-weather May 1945 Yugoslav Partisan kits + olive-drab soldiers (custom_client.zip recolors ru_late_c & ru_1p_c)
     team1_kits = [
-        (0, "RE_Scout", "re_light_soldier_telogrieka", "kits/re/re_scout.inc"),
-        (1, "RE_SMGAssault", "re_heavy_soldier_telogrieka", "kits/re/re_smgassault.inc"),
-        (2, "RE_RifleAssault", "re_light_soldier_telogrieka", "kits/re/re_rifleassault.inc"),
-        (3, "RE_LMG_Limited", "re_heavy_soldier_telogrieka_alt", "kits/re/re_lmg_limited.inc"),
-        (4, "RE_Engineer_satchel", "re_light_soldier_telogrieka", "kits/re/re_engineer_satchel.inc"),
-        (5, "RE_AntitankAssault_faustnik_Limited", "re_heavy_soldier_telogrieka", "kits/re/re_antitankassault_faustnik_limited.inc"),
-        (6, "RE_NCO", "re_nco_soldier_telogrieka", "kits/re/re_nco.inc"),
+        (0, "YU_Scout",                          "re_light_soldier", "Kits/YU/YU_Scout.inc",                          "IZVIDNIK (Scout)"),
+        (1, "YU_SMGAssault",                     "re_heavy_soldier", "Kits/YU/YU_SMGAssault.inc",                     "BRZOSTRELEC (SMG)"),
+        (2, "YU_RifleAssault",                   "re_light_soldier", "Kits/YU/YU_RifleAssault.inc",                   "STRELEC (Rifleman)"),
+        (3, "YU_LMG_Limited",                    "re_heavy_soldier", "Kits/YU/YU_LMG_Limited.inc",                    "PUSKOMITRALJEZEC (LMG - Limited)"),
+        (4, "YU_Engineer_satchel",               "re_light_soldier", "Kits/YU/YU_Engineer_satchel.inc",               "MINER / PIONIR (Engineer)"),
+        (5, "YU_AntitankAssault_faustnik_Limited","re_heavy_soldier", "Kits/YU/YU_AntitankAssault_faustnik_Limited.inc","PROTIOTANKOVSKI (AT - Limited)"),
+        (6, "YU_NCO",                            "re_nco_soldier",   "Kits/YU/YU_NCO.inc",                            "VODNIK / KOMANDIR (NCO)"),
     ]
     team2_kits = [
         (0, "GW_Scout", "Gcwhcamo_sumpf", "kits/gw/gw_scout.inc"),
@@ -962,10 +1195,13 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         (5, "GW_AntitankAssault60m_Limited", "Gcwhcamo_sumpf_splitter", "kits/gw/gw_antitankassault60m_limited.inc"),
         (6, "GW_NCO", "Gcwhcamo_nco", "kits/gw/gw_nco.inc"),
     ]
-    for _, kit, soldier, inc in team1_kits + team2_kits:
+    for _, _, soldier, _, _ in team1_kits:
+        assert soldier.lower() in templates, f"Missing soldier: {soldier}"
+    for _, kit, soldier, inc in team2_kits:
         assert kit.lower() in templates, f"Missing kit: {kit}"
         assert soldier.lower() in templates, f"Missing soldier: {soldier}"
         assert inc.lower() in incs, f"Missing .inc: {inc}"
+    yu_kit_files = build_yu_kit_includes(team1_kits)
 
     pickup_kits = [
         # Partisan Allied-aid / Soviet pickup crates (Team 1)
@@ -1008,13 +1244,15 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
     ).encode("latin1")
 
     tmp_lines = ["rem $fh2_donotread", "rem *** KIT LOADERS ***"]
-    all_incs = sorted(set([x[3] for x in team1_kits + team2_kits] + [x[1] for x in pickup_kits]))
+    for _, _, _, yu_inc, _ in team1_kits:
+        tmp_lines.append(f"run {yu_inc}")
+    all_incs = sorted(set([x[3] for x in team2_kits] + [x[1] for x in pickup_kits]))
     for inc in all_incs:
         tmp_lines.append(f"run ../../objects/{inc}")
     tmp_lines += [
         "",
         "rem *** KITSETS ***",
-        "run ../../objects/kits/re/cold/re_kits.inc",
+        "run ../../objects/kits/re/re_kits.inc",
         "run ../../objects/kits/gc/gcwhcamo_kits.inc",
         "",
         "rem *** KIT SPAWNERS ***",
@@ -1085,7 +1323,7 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         "endIf",
         "",
         "rem *** Team 1 = Yugoslav Partisans / JA (NOVJ), Team 2 = Axis Ljubljana Rearguard ***",
-        'gameLogic.setTeamName 1 "RU"',
+        'gameLogic.setTeamName 1 "YU"',
         'gameLogic.setTeamName 2 "DE"',
         "",
         'gameLogic.setTeamLanguage 1 "FH2Russian"',
@@ -1096,7 +1334,7 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         'gameLogic.setTeamFlag 2 "flag_de"',
         "",
     ]
-    for slot, k1, s1, _ in team1_kits:
+    for slot, k1, s1, _, _ in team1_kits:
         _, k2, s2, _ = team2_kits[slot]
         init_lines.append(f'gameLogic.setKit 1 {slot} "{k1}" "{s1}"')
         init_lines.append(f'gameLogic.setKit 2 {slot} "{k2}" "{s2}"')
@@ -1435,6 +1673,8 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         zout.writestr("HeightmapPrimary.raw", v2_data["hp_u16"].tobytes())
         zout.writestr("HeightmapPrimary.mat", v2_data["mat_u8"].tobytes())
         zout.writestr("CompiledRoads.con", compiled_roads_con)
+        for k_inc, k_bytes in yu_kit_files.items():
+            zout.writestr(k_inc, k_bytes)
         zout.writestr("Init.con", init_con)
         zout.writestr("tmp.con", tmp_con)
         zout.writestr("ClientArchives.con", client_archives_con)
@@ -1561,7 +1801,13 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         generate_ww2_loadmap(tmp_png, info_dir, cps, variant["banner_title"], variant["banner_sub"], variant["banner_legend"], is_predawn)
         os.remove(tmp_png)
 
-    write_utxt_localization(level_id, variant["display_name"], variant["briefing"], cps)
+    write_utxt_localization(
+        level_id,
+        variant["display_name"],
+        variant["briefing"],
+        cps,
+        [(k, lbl) for _, k, _, _, lbl in team1_kits],
+    )
 
     # Generate FH2 mapdata.py (sequential Push chain for Breakthrough, balanced Conquest for Daylight)
     mapdata_path = os.path.join(out_dir, "mapdata.py")
@@ -1586,8 +1832,8 @@ from game.plugins import (
 )
 
 kitlimits = [
-    plugin(limitKit, team=1, slot=3, kit="RE_LMG_Limited", limit=0.15),
-    plugin(limitKit, team=1, slot=5, kit="RE_AntitankAssault_faustnik_Limited", limit=0.20),
+    plugin(limitKit, team=1, slot=3, kit="YU_LMG_Limited", limit=0.15),
+    plugin(limitKit, team=1, slot=5, kit="YU_AntitankAssault_faustnik_Limited", limit=0.20),
     plugin(limitKit, team=2, slot=1, kit="GW_SMGAssault_Limited", limit=0.15),
     plugin(limitKit, team=2, slot=3, kit="GW_LMG_MG42_Limited", limit=0.12),
     plugin(limitKit, team=2, slot=5, kit="GW_AntitankAssault60m_Limited", limit=0.20),
@@ -1628,8 +1874,8 @@ disable_AI = [plugin(disableSPs)]
 rifleNCO = [
     plugin(
         NCOrifleData,
-        kits=("RE_NCO", "GW_NCO"),
-        soldiers=("re_nco_soldier_telogrieka", "gcwhcamo_nco"),
+        kits=("YU_NCO", "GW_NCO"),
+        soldiers=("re_nco_soldier", "gcwhcamo_nco"),
     ),
 ]
 
@@ -1660,8 +1906,8 @@ from game.plugins import (
 )
 
 kitlimits = [
-    plugin(limitKit, team=1, slot=3, kit="RE_LMG_Limited", limit=0.15),
-    plugin(limitKit, team=1, slot=5, kit="RE_AntitankAssault_faustnik_Limited", limit=0.20),
+    plugin(limitKit, team=1, slot=3, kit="YU_LMG_Limited", limit=0.15),
+    plugin(limitKit, team=1, slot=5, kit="YU_AntitankAssault_faustnik_Limited", limit=0.20),
     plugin(limitKit, team=2, slot=1, kit="GW_SMGAssault_Limited", limit=0.15),
     plugin(limitKit, team=2, slot=3, kit="GW_LMG_MG42_Limited", limit=0.12),
     plugin(limitKit, team=2, slot=5, kit="GW_AntitankAssault60m_Limited", limit=0.20),
@@ -1672,8 +1918,8 @@ tickets_cq = [plugin(ticketLoss, ticketLoss1=20, ticketLoss2=20)]
 rifleNCO = [
     plugin(
         NCOrifleData,
-        kits=("RE_NCO", "GW_NCO"),
-        soldiers=("re_nco_soldier_telogrieka", "gcwhcamo_nco"),
+        kits=("YU_NCO", "GW_NCO"),
+        soldiers=("re_nco_soldier", "gcwhcamo_nco"),
     ),
 ]
 

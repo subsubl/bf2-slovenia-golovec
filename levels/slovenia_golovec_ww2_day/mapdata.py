@@ -8,8 +8,8 @@ from game.plugins import (
 )
 
 kitlimits = [
-    plugin(limitKit, team=1, slot=3, kit="RE_LMG_Limited", limit=0.15),
-    plugin(limitKit, team=1, slot=5, kit="RE_AntitankAssault_faustnik_Limited", limit=0.20),
+    plugin(limitKit, team=1, slot=3, kit="YU_LMG_Limited", limit=0.15),
+    plugin(limitKit, team=1, slot=5, kit="YU_AntitankAssault_faustnik_Limited", limit=0.20),
     plugin(limitKit, team=2, slot=1, kit="GW_SMGAssault_Limited", limit=0.15),
     plugin(limitKit, team=2, slot=3, kit="GW_LMG_MG42_Limited", limit=0.12),
     plugin(limitKit, team=2, slot=5, kit="GW_AntitankAssault60m_Limited", limit=0.20),
@@ -20,8 +20,8 @@ tickets_cq = [plugin(ticketLoss, ticketLoss1=20, ticketLoss2=20)]
 rifleNCO = [
     plugin(
         NCOrifleData,
-        kits=("RE_NCO", "GW_NCO"),
-        soldiers=("re_nco_soldier_telogrieka", "gcwhcamo_nco"),
+        kits=("YU_NCO", "GW_NCO"),
+        soldiers=("re_nco_soldier", "gcwhcamo_nco"),
     ),
 ]
 

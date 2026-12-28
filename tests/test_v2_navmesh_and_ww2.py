@@ -248,8 +248,12 @@ def test_ww2_gameplay_statics_pickups_and_sky(level_id: str, expect_teams: dict,
         sa_t = z.read("GameModes/gpm_coop/32/AI/StrategicAreas.ai").decode("latin1")
 
     assert f"GameLogic.MaximumLevelViewDistance {expect_view}" in init_t
+    assert 'gameLogic.setTeamName 1 "YU"' in init_t
+    assert "telogrieka" not in init_t.lower(), f"{level_id} still uses Soviet winter telogrieka soldiers"
     kits = re.findall(r'gameLogic\.setKit\s+\d\s+\d\s+"([^"]+)"\s+"([^"]+)"', init_t)
     assert len(kits) == 14
+    t1_kits = [k for k, _ in kits[:14:2]]
+    assert all(k.startswith("YU_") for k in t1_kits), f"{level_id} Team 1 kits not YU_*: {t1_kits}"
 
     # Ensure zero stale hardcoded references to slovenia_golovec_v2 or off-map grad_fuzine remain
     assert "grad_fuzine" not in gpo_t.lower(), f"{level_id} GPO still references grad_fuzine"
@@ -386,11 +390,19 @@ def test_ww2_custom_flags_and_info_assets(level_id: str, expect_teams: dict, exp
         for fn in ("staticobjects/common/textures/flag4_c.dds", "staticobjects/common/textures/flag2_c.dds"):
             im = Image.open(io.BytesIO(z.read(fn)))
             assert im.size == (512, 1024)
+        # Verify Yugoslav Partisan olive-drab uniform textures (not Soviet yellow-tan khaki)
+        u_3p = np.array(Image.open(io.BytesIO(z.read("soldiers/re/textures/ru_late_c.dds"))).convert("RGB"), dtype=np.float32)
+        u_1p = np.array(Image.open(io.BytesIO(z.read("soldiers/re/textures/ru_1p_c.dds"))).convert("RGBA"), dtype=np.float32)
+        assert u_3p.shape[:2] == (1024, 2048) and u_1p.shape[:2] == (1024, 2048)
+        assert u_3p[:, :, 1].mean() >= u_3p[:, :, 0].mean() - 2.0, "3P uniform still yellow-tan instead of olive-drab"
 
     with zipfile.ZipFile(os.path.join(lvl_dir, "custom_menu_client.zip"), "r") as z:
-        for fac in ("RU", "DE"):
+        cmenu_names = {n.lower() for n in z.namelist()}
+        for fac in ("YU", "RU", "DE"):
             assert Image.open(io.BytesIO(z.read(f"HUD/Texture/Ingame/Flags/Icons/Hud/Score/{fac}/scoreBoard_Flag.dds"))).size == (96, 96)
             assert Image.open(io.BytesIO(z.read(f"HUD/Texture/Ingame/Flags/Icons/Minimap/{fac}/miniMap_CP.dds"))).size == (64, 64)
+        assert "nametag/yu/minimap_cp.dds" in cmenu_names
+        assert any(n.startswith("hud/texture/ingame/communication/fh2rose/yu/") for n in cmenu_names)
 
 
 @pytest.mark.skipif(not os.path.isdir(FH2_MOD), reason="FH2 standalone mod not mounted on this host")
@@ -423,10 +435,18 @@ def test_ww2_live_fh2_archive_templates_and_localization(level_id: str, expect_t
                         all_tpls.add(m.group(1).lower())
 
     with zipfile.ZipFile(os.path.join(LEVELS_DIR, level_id, "server.zip"), "r") as z:
+        srv_files = {n.lower(): n for n in z.namelist()}
         init_t = z.read("Init.con").decode("latin1")
         tmp_t = z.read("tmp.con").decode("latin1")
         so_t = z.read("StaticObjects.con").decode("latin1")
         gpo_t = z.read("GameModes/gpm_coop/32/GamePlayObjects.con").decode("latin1")
+        for n in srv_files:
+            if n.startswith("kits/yu/") and n.endswith(".inc"):
+                txt = z.read(srv_files[n]).decode("latin1", errors="ignore")
+                for m in re.finditer(r"ObjectTemplate\.create\s+Kit\s+(\S+)", txt, re.I):
+                    all_tpls.add(m.group(1).lower())
+        for yu_inc in re.findall(r"run\s+(Kits/YU/\S+\.inc)", tmp_t, re.I):
+            assert yu_inc.lower() in srv_files, f"Missing level kit include: {yu_inc}"
 
     for k, s in re.findall(r'gameLogic\.setKit\s+\d\s+\d\s+"([^"]+)"\s+"([^"]+)"', init_t):
         assert k.lower() in all_tpls and s.lower() in all_tpls
@@ -459,7 +479,16 @@ def test_ww2_live_fh2_archive_templates_and_localization(level_id: str, expect_t
     utxt_path = os.path.join(FH2_MOD, "localization", "english", f"{level_id}.utxt")
     raw = open(utxt_path, "rb").read()
     assert raw[:2] == b"\xff\xfe"
-    assert f"HUD_LEVELNAME_{level_id}" in raw.decode("utf-16")
+    utxt_str = raw.decode("utf-16")
+    for req_k in (
+        f"HUD_LEVELNAME_{level_id}",
+        "HUD_TEAMNAME_YU",
+        "ARMY_YU",
+        "EOR_winningteam_YU",
+        "HUD_TEXT_MENU_SPAWN_KIT_YU_RIFLEASSAULT",
+        "HUD_TEXT_MENU_SPAWN_KIT_YU_NCO",
+    ):
+        assert req_k in utxt_str, f"{level_id}.utxt missing {req_k}"
     assert os.path.isfile(os.path.join(FH2_MOD, "levels", level_id, "mapdata.py"))
 
 
@@ -666,9 +695,38 @@ def test_ww2_vegetation_clear_immersion_props_and_ambient(level_id: str, expect_
     statics = set(re.findall(r"Object\.create\s+(\S+)", so))
     for req in (
         "drg_gw_o_halle1_static", "cemetry_gravestones_1", "cemetry_cross",
-        "catholic_cross", "bulge_haystack", "alliedtent", "fh_crossing_sign",
+        "catholic_cross", "alliedtent", "fh_crossing_sign",
     ):
         assert req in statics, f"{level_id} missing immersion prop `{req}`"
+
+    # 4b. Rural village-yard farm props (many!) + garden fences
+    from collections import Counter as _C
+    cnt = _C(re.findall(r"Object\.create\s+(\S+)", so))
+    yard_tpls = ("firewood", "barrel_green", "bicycle", "common_2wheelscart1", "haystack_small1",
+                 "hayrack", "haystack", "bulge_haystack", "common_donkey_cart")
+    assert sum(cnt[t] for t in yard_tpls) >= 100, f"{level_id} too few village-yard farm props"
+    assert cnt["france_gardenfence_10m"] >= 20, f"{level_id} too few garden fences"
+    assert sum(cnt[t] for t in ("haystack", "haystack_small1", "bulge_haystack")) >= 10
+
+    # 4c. Zica barbed wire: contiguous panels laid end-to-end along the belt (no stray/misoriented pieces)
+    wires = []
+    for m in re.finditer(
+        r"Object\.create\s+barbedfence2\s*\r?\nObject\.absolutePosition\s+([-\d.]+)/([-\d.]+)/([-\d.]+)\s*\r?\nObject\.rotation\s+([-\d.]+)", so):
+        wires.append((float(m.group(1)), float(m.group(3)), math.radians(float(m.group(4)))))
+    assert len(wires) >= 60, f"{level_id} too few barbedfence2 panels: {len(wires)}"
+    for wx, wz, wy in wires:
+        ax, az = math.cos(wy), -math.sin(wy)  # panel long axis (local +X)
+        ok = False
+        for ox, oz, _ in wires:
+            if (ox, oz) == (wx, wz):
+                continue
+            dx, dz = ox - wx, oz - wz
+            along = dx * ax + dz * az
+            lat = -dx * az + dz * ax
+            if abs(along) <= 10.5 and abs(lat) <= 4.5 and abs(along) >= 5.0:
+                ok = True
+                break
+        assert ok, f"{level_id} isolated/misoriented barbedfence2 panel at ({wx:.1f},{wz:.1f})"
 
     # 5. Clean AmbientObjects.con (no fake MHE Fuzine weir/generator sounds)
     amb_low = amb.lower()
