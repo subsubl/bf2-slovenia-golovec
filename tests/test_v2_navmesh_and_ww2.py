@@ -131,6 +131,13 @@ def test_ww2_gameplay_statics_pickups_and_sky(level_id: str, expect_teams: dict,
     kits = re.findall(r'gameLogic\.setKit\s+\d\s+\d\s+"([^"]+)"\s+"([^"]+)"', init_t)
     assert len(kits) == 14
 
+    # Ensure zero stale hardcoded references to slovenia_golovec_v2 remain in any text config
+    with zipfile.ZipFile(srv_zip, "r") as z:
+        for name in z.namelist():
+            if name.lower().endswith((".con", ".ai", ".cfg", ".tai")):
+                txt = z.read(name).decode("latin1", errors="ignore")
+                assert "slovenia_golovec_v2" not in txt.lower(), f"{level_id}/{name} still references slovenia_golovec_v2"
+
     # Verify Zica fortifications present
     statics = set(re.findall(r"Object\.create\s+(\S+)", so_t))
     for req in ("fh_eu_bunker1", "bunkerbox", "barbedfence2", "barbedfence3", "common_minesignal_german", "hedgehog", "dragonteeth_1a", "sandbg_6m"):

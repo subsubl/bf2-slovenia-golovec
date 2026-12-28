@@ -851,7 +851,7 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
 
     ww2_terrain = v2_data["terrain"].replace("slovenia_golovec_v2", level_id).encode("latin1")
 
-    # Pack server.zip
+    # Pack server.zip (rewriting ALL text references from slovenia_golovec_v2 -> level_id!)
     out_srv = os.path.join(out_dir, "server.zip")
     skip_exact = {
         "init.con", "init.con.bak", "tmp.con", "clientarchives.con", "staticobjects.con",
@@ -864,7 +864,10 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
             if low in skip_exact or low.startswith("gamemodes/") or low in seen:
                 continue
             seen.add(low)
-            zout.writestr(item, zin.read(item.filename))
+            raw = zin.read(item.filename)
+            if low.endswith((".con", ".ai", ".cfg", ".tai")):
+                raw = raw.decode("latin1").replace("slovenia_golovec_v2", level_id).encode("latin1")
+            zout.writestr(item, raw)
         zout.writestr("Init.con", init_con)
         zout.writestr("tmp.con", tmp_con)
         zout.writestr("ClientArchives.con", client_archives_con)
@@ -880,8 +883,21 @@ def build_variant(variant: dict, templates: set[str], incs: set[str], v2_data: d
                 if mode in ("gpm_coop", "sp1"):
                     zout.writestr(f"GameModes/{mode}/{sz}/AI/StrategicAreas.ai", sa_bytes)
 
+    # Repack client.zip rewriting all .con/.cfg/.tai references from slovenia_golovec_v2 -> level_id
+    # and excluding server-only scripts (init.con, sky.con, terrain.con) so client.zip never shadows WWII configs.
     out_cli = os.path.join(out_dir, "client.zip")
-    shutil.copy2(V2_CLI, out_cli)
+    cli_skip = {"init.con", "sky.con", "terrain.con"}
+    with zipfile.ZipFile(V2_CLI, "r") as zin, zipfile.ZipFile(out_cli, "w", compression=zipfile.ZIP_STORED) as zout:
+        seen_c = set()
+        for item in zin.infolist():
+            low = item.filename.lower().replace("\\", "/")
+            if low in cli_skip or low in seen_c:
+                continue
+            seen_c.add(low)
+            raw = zin.read(item.filename)
+            if low.endswith((".con", ".cfg", ".tai")):
+                raw = raw.decode("latin1").replace("slovenia_golovec_v2", level_id).encode("latin1")
+            zout.writestr(item, raw)
 
     # Info/*.desc, loadmap.png, menumaps, and UTF-16LE localization
     mode_label = "Breakthrough" if is_breakthrough else "Conquest"
