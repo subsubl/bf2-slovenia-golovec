@@ -351,6 +351,8 @@ def test_ww2_gameplay_statics_pickups_and_sky(level_id: str, expect_teams: dict,
         assert "30.00/420.00" in sky_t
     else:
         assert "180.00/950.00" in sky_t
+    assert r"Skydome.skyTexture objects\textures\sky\slovenia_sky" in sky_t
+    assert "Skydome.domeRotation 0" in sky_t
 
 
 @pytest.mark.parametrize("level_id,expect_teams,expect_view,is_breakthrough", WW2_LEVELS)
@@ -395,6 +397,9 @@ def test_ww2_custom_flags_and_info_assets(level_id: str, expect_teams: dict, exp
         u_1p = np.array(Image.open(io.BytesIO(z.read("soldiers/re/textures/ru_1p_c.dds"))).convert("RGBA"), dtype=np.float32)
         assert u_3p.shape[:2] == (1024, 2048) and u_1p.shape[:2] == (1024, 2048)
         assert u_3p[:, :, 1].mean() >= u_3p[:, :, 0].mean() - 2.0, "3P uniform still yellow-tan instead of olive-drab"
+        sky_im = Image.open(io.BytesIO(z.read("textures/sky/slovenia_sky.dds")))
+        assert sky_im.size == (2048, 512), f"{level_id} skydome bad size: {sky_im.size}"
+    assert os.path.isfile(os.path.join(lvl_dir, "meta.toml")), f"Missing {level_id}/meta.toml"
 
     with zipfile.ZipFile(os.path.join(lvl_dir, "custom_menu_client.zip"), "r") as z:
         cmenu_names = {n.lower() for n in z.namelist()}
@@ -487,9 +492,11 @@ def test_ww2_live_fh2_archive_templates_and_localization(level_id: str, expect_t
         "EOR_winningteam_YU",
         "HUD_TEXT_MENU_SPAWN_KIT_YU_RIFLEASSAULT",
         "HUD_TEXT_MENU_SPAWN_KIT_YU_NCO",
+        "HUD_TEXT_MENU_SPAWN_KIT_YU_NCO_RIFLE",
     ):
         assert req_k in utxt_str, f"{level_id}.utxt missing {req_k}"
     assert os.path.isfile(os.path.join(FH2_MOD, "levels", level_id, "mapdata.py"))
+    assert os.path.isfile(os.path.join(FH2_MOD, "levels", level_id, "meta.toml"))
 
 
 @pytest.mark.parametrize("level_id,expect_teams,expect_view,is_breakthrough", WW2_LEVELS)
@@ -734,3 +741,15 @@ def test_ww2_vegetation_clear_immersion_props_and_ambient(level_id: str, expect_
         assert bad not in amb_low, f"{level_id} AmbientObjects.con still contains `{bad}`"
     for good in ("s_vevce_papermill", "s_forest_svurh", "s_town_vevce", "s_river_bridge_mill"):
         assert good in amb_low, f"{level_id} AmbientObjects.con missing `{good}`"
+
+    # 6. Verify OvergrowthCollision trees are properly raised above terrain (not half-buried at y_min)
+    with zipfile.ZipFile(srv_zip, "r") as zs:
+        ogc = zs.read("Overgrowth/OvergrowthCollision.con").decode("latin1")
+    pine_diffs = []
+    for m in re.finditer(
+        r"Object\.create\s+nc_pinebig01\s*\r?\nObject\.absoluteTransformation\s+\[[^\]]+\]\[[^\]]+\]\[[^\]]+\]\[([-\d.]+)/([-\d.]+)/([-\d.]+)/1\]",
+        ogc,
+    ):
+        tx, ty, tz = float(m.group(1)), float(m.group(2)), float(m.group(3))
+        pine_diffs.append(ty - _sample_height(hp, tx, tz))
+    assert pine_diffs and float(np.median(pine_diffs)) >= 4.5, f"{level_id} nc_pinebig01 half-buried: {np.median(pine_diffs):.2f}m"

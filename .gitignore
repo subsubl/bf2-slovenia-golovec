@@ -5,6 +5,7 @@ pof_1m/
 heightmap_tiles/
 colormap_tiles/
 osm_cache/
+.dem_cache/
 
 # Python caches & virtual environments
 __pycache__/

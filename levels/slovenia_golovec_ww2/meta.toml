@@ -1,0 +1,7 @@
+layers = [16, 32, 64]
+intervals = [[0, 25], [26, 54], [55, 100]]
+front = ["east_late"]
+date = "1945-05-09"
+teams = ["Yugoslav Partisans", "Germany"]
+version_added = "2.6"
+authors = ["Subsubl"]

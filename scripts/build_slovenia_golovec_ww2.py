@@ -60,6 +60,7 @@ from ww2_terrain_patch import (
     clean_visual_vegetation,
     rebake_ww2_lightmaps,
 )
+from ww2_skydome import build_ljubljana_skydome_dds
 
 
 def make_bgra8888_dds(img_rgba: Image.Image) -> bytes:
@@ -174,8 +175,8 @@ def _recolor_cloth_to_partisan_olive(img_rgba: Image.Image, has_skin: bool = Fal
     return arr.astype(np.uint8)
 
 
-def build_custom_flag_archives(out_dir: str):
-    """Build per-level custom_client.zip (flags + Yugoslav Partisan uniforms) & custom_menu_client.zip."""
+def build_custom_flag_archives(out_dir: str, sky_dds: bytes):
+    """Build per-level custom_client.zip (flags, Partisan uniforms, 360 mountain skydome) & custom_menu_client.zip."""
     with zipfile.ZipFile(os.path.join(FH2_MOD, "objects_statics_client_common.zip"), "r") as z:
         flag4_base = np.array(Image.open(io.BytesIO(z.read("StaticObjects/common/textures/flag4_c.dds"))).convert("RGBA"))
         flag2_base = np.array(Image.open(io.BytesIO(z.read("StaticObjects/common/textures/flag2_c.dds"))).convert("RGBA"))
@@ -198,6 +199,7 @@ def build_custom_flag_archives(out_dir: str):
         z.writestr("staticobjects/common/textures/flag2_c.dds", make_dxt5_dds(flag2_mod))
         z.writestr("soldiers/re/textures/ru_late_c.dds", make_dxt5_dds(yu_late_rgba))
         z.writestr("soldiers/re/textures/ru_1p_c.dds", make_dxt5_dds(yu_1p_rgba))
+        z.writestr("textures/sky/slovenia_sky.dds", sky_dds)
 
     yu_96 = make_bgra8888_dds(make_partisan_flag_image(96, 96, cloth_shade=False))
     ax_96 = make_bgra8888_dds(make_axis_balkenkreuz_image(96, 96, cloth_shade=False))
@@ -225,9 +227,10 @@ def build_custom_flag_archives(out_dir: str):
 def build_yu_kit_includes(team1_kits: list[tuple[int, str, str, str, str]]) -> dict[str, bytes]:
     """Create level-local YU_*.inc kit wrappers inside server.zip with Yugoslav HUD kit names."""
     out: dict[str, bytes] = {}
+    items = [(k, inc) for _, k, _, inc, _ in team1_kits] + [("YU_NCO_rifle", "Kits/YU/YU_NCO_rifle.inc")]
     with zipfile.ZipFile(os.path.join(FH2_MOD, "objects_server.zip"), "r") as zs:
         srv_map = {n.lower().replace("\\", "/"): n for n in zs.namelist()}
-        for _, yu_kit, _, src_inc, _ in team1_kits:
+        for yu_kit, src_inc in items:
             src_re = "kits/re/re_" + yu_kit[3:].lower() + ".inc"
             txt = zs.read(srv_map[src_re]).decode("latin1")
             src_kit_name = "RE_" + yu_kit[3:]
@@ -339,8 +342,8 @@ def build_predawn_sky_con(level_id: str) -> bytes:
         "Skydome.scrolldirection2 0.05/0.03\r\n"
         "Skydome.cloudTexture common\\textures\\cloud\\cloud11\r\n"
         "Skydome.cloudTexture2 common\\textures\\cloud\\Cloud03\r\n"
-        "Skydome.skyTexture common\\textures\\sky\\dragonvalley\r\n"
-        "Skydome.domeRotation 170\r\n"
+        "Skydome.skyTexture objects\\textures\\sky\\slovenia_sky\r\n"
+        "Skydome.domeRotation 0\r\n"
         "Skydome.fadeCloudsDistances 320/460\r\n"
         "Skydome.cloudLerpFactors 0.65/0.7\r\n"
         "Skydome.flareTexture common\\textures\\sunflare\\Sunglow_32bit_Star\r\n"
@@ -1040,8 +1043,32 @@ def build_ww2_static_objects(
     )
 
 
-def prune_overgrowth_collision(og_text: str, bldg_footprints: list[tuple[float, float, float]]) -> tuple[str, int]:
-    """Remove OvergrowthCollision trees that intersect placed WWII building footprints."""
+OVERGROWTH_Y_OFFSETS = {
+    "nc_pinebig01": 4.96,
+    "nc_pine_cluster01": 9.69,
+    "nc_pine_cluster02": 5.38,
+    "nc_oak01": 6.84,
+    "nc_oak02": 7.90,
+    "nc_birch01": 8.31,
+    "nc_birch_cluster01": 9.98,
+    "nc_medbush01": 0.81,
+    "nc_leafybush01": 0.78,
+    "nc_slybush01": 0.78,
+}
+
+# Replace oversized ~20m multi-tree clusters with 1:1 proportional 10-13m European trees
+TREE_SCALE_REMAP = {
+    "nc_pine_cluster01": "nc_pinebig01",
+    "nc_birch_cluster01": "nc_birch01",
+}
+
+
+def prune_overgrowth_collision(
+    og_text: str,
+    bldg_footprints: list[tuple[float, float, float]],
+    sample_h=None,
+) -> tuple[str, int]:
+    """Remove OvergrowthCollision trees inside building footprints & seat trunks above ground."""
     from collections import defaultdict
 
     cell = 48.0
@@ -1058,20 +1085,31 @@ def prune_overgrowth_collision(og_text: str, bldg_footprints: list[tuple[float, 
 
     pruned = 0
     block_re = re.compile(
-        r"Object\.create\s+\S+\s*\r?\n"
-        r"Object\.absoluteTransformation\s+\[[^\]]+\]\[[^\]]+\]\[[^\]]+\]\[([-\d.]+)/([-\d.]+)/([-\d.]+)/1\]\s*\r?\n"
-        r"Object\.isOvergrowth\s+\d+\s*\r?\n?",
+        r"(Object\.create\s+(\S+)\s*\r?\n"
+        r"Object\.absoluteTransformation\s+(\[[^\]]+\]\[[^\]]+\]\[[^\]]+\])\[([-\d.]+)/([-\d.]+)/([-\d.]+)/1\]\s*\r?\n"
+        r"Object\.isOvergrowth\s+\d+\s*\r?\n?)",
     )
 
     def _filter_tree(m: re.Match) -> str:
         nonlocal pruned
-        tx, tz = float(m.group(1)), float(m.group(3))
+        tpl = m.group(2)
+        rot_rows = m.group(3)
+        tx, ty, tz = float(m.group(4)), float(m.group(5)), float(m.group(6))
         gx, gz = int(math.floor(tx / cell)), int(math.floor(tz / cell))
         for bx, bz, r_pad in grid.get((gx, gz), ()):
             if (tx - bx) ** 2 + (tz - bz) ** 2 < r_pad * r_pad:
                 pruned += 1
                 return ""
-        return m.group(0)
+        if sample_h is not None:
+            tpl_norm = TREE_SCALE_REMAP.get(tpl.lower(), tpl.lower())
+            tpl = tpl_norm
+            y_off = OVERGROWTH_Y_OFFSETS.get(tpl_norm, 0.0)
+            ty = sample_h(tx, tz) + y_off
+        return (
+            f"Object.create {tpl}\r\n"
+            f"Object.absoluteTransformation {rot_rows}[{tx:.3f}/{ty:.3f}/{tz:.3f}/1]\r\n"
+            f"Object.isOvergrowth 1\r\n"
+        )
 
     cleaned = block_re.sub(_filter_tree, og_text)
     return cleaned, pruned
@@ -1235,7 +1273,8 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         th = sample_h(wx, wz)
         assert th >= SEA_WATER_LEVEL + 0.5, f"CP {cp_key} underwater: {th:.2f}m"
 
-    custom_cli, custom_menu = build_custom_flag_archives(out_dir)
+    sky_dds = build_ljubljana_skydome_dds(os.path.join(WORKSPACE, ".dem_cache"), is_predawn=is_predawn)
+    custom_cli, custom_menu = build_custom_flag_archives(out_dir, sky_dds)
 
     # ClientArchives.con & tmp.con
     client_archives_con = (
@@ -1246,6 +1285,7 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
     tmp_lines = ["rem $fh2_donotread", "rem *** KIT LOADERS ***"]
     for _, _, _, yu_inc, _ in team1_kits:
         tmp_lines.append(f"run {yu_inc}")
+    tmp_lines.append("run Kits/YU/YU_NCO_rifle.inc")
     all_incs = sorted(set([x[3] for x in team2_kits] + [x[1] for x in pickup_kits]))
     for inc in all_incs:
         tmp_lines.append(f"run ../../objects/{inc}")
@@ -1272,12 +1312,15 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
     ]
     tmp_con = ("\r\n".join(tmp_lines)).encode("latin1")
 
-    # Sky.con (pre-dawn mist vs crisp May daylight)
+    # Sky.con (pre-dawn mist vs crisp May daylight, both with 360-degree Ljubljana mountain horizon)
     if is_predawn:
         sky_con = build_predawn_sky_con(level_id)
         view_dist = 460
     else:
-        sky_con = v2_data["sky"].decode("latin1").replace("slovenia_golovec_v2", level_id).encode("latin1")
+        sky_txt = v2_data["sky"].decode("latin1").replace("slovenia_golovec_v2", level_id)
+        sky_txt = re.sub(r"Skydome\.skyTexture\s+\S+", r"Skydome.skyTexture objects\\textures\\sky\\slovenia_sky", sky_txt, flags=re.I)
+        sky_txt = re.sub(r"Skydome\.domeRotation\s+\S+", "Skydome.domeRotation 0", sky_txt, flags=re.I)
+        sky_con = sky_txt.encode("latin1")
         view_dist = 950
 
     # Tickets & respawn wave timing
@@ -1638,7 +1681,7 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
     skip_exact = {
         "init.con", "init.con.bak", "tmp.con", "clientarchives.con", "staticobjects.con",
         "sky.con", "terrain.con", "gameplayobjects.con", "ai/ai.ai", "ai/strategicareas.ai",
-        "overgrowth/overgrowthcollision.con", "overgrowth/overgrowth.raw",
+        "overgrowth/overgrowthcollision.con", "overgrowth/overgrowth.raw", "overgrowth/overgrowth.con",
         "heightmapprimary.raw", "heightmapprimary.mat", "compiledroads.con",
         "ambientobjects.con", "simpleshadowmap.raw", "simpleshadowmapio.raw",
     }
@@ -1659,9 +1702,14 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
             og_key = next((n for n in z_og.namelist() if n.lower().replace("\\", "/") == "overgrowth/overgrowthcollision.con"), None)
             if og_key:
                 og_raw = z_og.read(og_key).decode("latin1").replace("slovenia_golovec_v2", level_id)
-                og_clean, pruned_trees = prune_overgrowth_collision(og_raw, bldg_footprints)
+                og_clean, pruned_trees = prune_overgrowth_collision(og_raw, bldg_footprints, sample_h=sample_h)
                 og_clean, pruned_road_trees = prune_trees_on_roads(og_clean, v2_data["roads"])
                 zout.writestr("Overgrowth/OvergrowthCollision.con", og_clean.encode("latin1"))
+            og_con_key = next((n for n in z_og.namelist() if n.lower().replace("\\", "/") == "overgrowth/overgrowth.con"), None)
+            if og_con_key:
+                og_con_txt = z_og.read(og_con_key).decode("latin1").replace("slovenia_golovec_v2", level_id)
+                og_con_txt = og_con_txt.replace("nc_pine_cluster01", "nc_pinebig01").replace("nc_birch_cluster01", "nc_birch01")
+                zout.writestr("Overgrowth/Overgrowth.con", og_con_txt.encode("latin1"))
         print(
             f"   Pruned {pruned_trees} OvergrowthCollision trees at buildings "
             f"+ {pruned_road_trees} trees on roads/forest trails"
@@ -1806,7 +1854,7 @@ def build_variant(variant: dict, templates: set[str], client_meshes: set[str], i
         variant["display_name"],
         variant["briefing"],
         cps,
-        [(k, lbl) for _, k, _, _, lbl in team1_kits],
+        [(k, lbl) for _, k, _, _, lbl in team1_kits] + [("YU_NCO_rifle", "VODNIK / STRELEC (NCO Rifle)")],
     )
 
     # Generate FH2 mapdata.py (sequential Push chain for Breakthrough, balanced Conquest for Daylight)
@@ -1943,6 +1991,18 @@ sp3 = gpm_coop
         f.write(mapdata_src)
     print(f"   Wrote FH2 mapdata.py: {mapdata_path}")
 
+    meta_toml_path = os.path.join(out_dir, "meta.toml")
+    with open(meta_toml_path, "w") as f:
+        f.write(
+            'layers = [16, 32, 64]\n'
+            'intervals = [[0, 25], [26, 54], [55, 100]]\n'
+            'front = ["east_late"]\n'
+            f'date = "{"1945-05-09" if is_predawn else "1945-05-08"}"\n'
+            'teams = ["Yugoslav Partisans", "Germany"]\n'
+            'version_added = "2.6"\n'
+            'authors = ["Subsubl"]\n'
+        )
+
     # Deploy into FH2 levels folder
     os.makedirs(os.path.join(deploy_dir, "info"), exist_ok=True)
     shutil.copy2(out_srv, os.path.join(deploy_dir, "server.zip"))
@@ -1950,6 +2010,7 @@ sp3 = gpm_coop
     shutil.copy2(custom_cli, os.path.join(deploy_dir, "custom_client.zip"))
     shutil.copy2(custom_menu, os.path.join(deploy_dir, "custom_menu_client.zip"))
     shutil.copy2(mapdata_path, os.path.join(deploy_dir, "mapdata.py"))
+    shutil.copy2(meta_toml_path, os.path.join(deploy_dir, "meta.toml"))
     for fn in os.listdir(info_dir):
         shutil.copy2(os.path.join(info_dir, fn), os.path.join(deploy_dir, "info", fn))
     print(f"   Deployed -> {deploy_dir}")
