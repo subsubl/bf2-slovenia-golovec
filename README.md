@@ -150,30 +150,30 @@ Both 1:1 2 km levels ship with **compiled official BF2 Editor binary bot navmesh
 
 ---
 
-## ⚔️ WWII Edition: Ljubljana 1944 — Yugoslav Partisans vs Axis (`slovenia_golovec_ww2`)
+## ⚔️ WWII Edition: Ljubljana, May 1945 — *Breakthrough at Golovec* (`slovenia_golovec_ww2` & `slovenia_golovec_ww2_day`)
 
-A full historical WWII conversion built for **Forgotten Hope 2 (`fh2`, Refractor 2 engine)** reusing the exact 1:1 GURS LiDAR terrain, 6-layer detailmaps, colormap, roads, and compiled unified binary bot navmesh.
+Two historical **May 7–9, 1945** conversions built for **Forgotten Hope 2 (`fh2`, Refractor 2 engine)** depicting the liberation battle of SE Ljubljana (**7th Slovenian Corps / 29th Herzegovinian Division** vs **Axis Ljubljana Rearguard**) across the fortified **Žica** barbed-wire and bunker ring:
 
-- **Team 1 — Yugoslav Partisans (`NOVJ` / `Partizani`):**
-  - Kits: `RE_Scout` (Mosin-Nagant M91/30 + binocs), `RE_SMGAssault` (PPSh-41 drum), `RE_RifleAssault` (Mosin-Nagant M91/30), `RE_LMG_Limited` (DP-28), `RE_Engineer_satchel` (M38 + satchels), `RE_AntitankAssault_faustnik_Limited` (PPS-43 + captured Panzerfaust), `RE_NCO`.
-  - Vehicles: `t34_85_early`, `m3_halftrack`, `ba_64m`, `willysmb_us`, `studebaker_us6`, `zis3_static`, and `sturmboot39` river boats.
-  - Custom Flag: Yugoslav Partisan Blue/White/Red horizontal tricolor with gold-outlined red star (on 3D flagpoles, scoreboard, and minimap via per-level `custom_client.zip` & `custom_menu_client.zip`).
-- **Team 2 — Axis Forces (`Wehrmacht`):**
-  - Kits: `GW_Scout` (Kar98k + Dienstglas), `GW_SMGAssault_Limited` (MP40), `GW_RifleAssault` (Kar98k), `GW_LMG_MG42_Limited` (MG42), `GW_Engineer` (Kar98k + Tellermine 43), `GW_AntitankAssault60m_Limited` (Panzerfaust 60m), `GW_NCO`.
-  - Vehicles: `pzivh`, `sdkfz251_d`, `kubelwagen`, `bmw_r75`, `opelblitz_flak38`, `pak40_static`, `flakvierling38`, and `sturmboot39` river boats.
-  - Custom Flag: Clean historical Wehrmacht **Balkenkreuz / Iron Cross** banner (no swastika).
-- **WWII Fortifications:** Remapped modern cover to FH2 `sandbg_6m`, `hedgehog` anti-tank hedgehogs, `barbedfence2`, and `dragonteeth_1a` protecting the Ljubljanica bridgeheads and Grad Fužine.
-- **Localization (`localization/english/slovenia_golovec_ww2.utxt`):** UTF-16LE BOM localization with Slovenian/English names:
-  - *Golovec Partisan HQ (Stab NOVJ)*, *Zadvor Village*, *Zadvor Bridge (Most Zadvor)*, *Papirnica Vevce (Paper Mill)*, *Grad Fuzine (Axis Garrison)*, *Fuzine North Bank (Axis HQ)*.
-- **Gamemodes:** `gpm_cq`, `gpm_coop`, and `sp1` (16 / 32 / 64 players) with compiled binary bots.
+1. **`slovenia_golovec_ww2`** — **Pre-Dawn Asymmetric Breakthrough (May 9, 1945 — 03:30 AM)**
+   - Cool twilight lighting and low Ljubljanica river mist (`fogStartEndAndBase 30/420/1/0.72`, `viewDist 460`).
+   - Axis starts holding **5 of 6 flags** along the *Žica* bunker belt; Partisans start with **only Golovec Ridge** (higher ticket pool & faster AI waves).
+2. **`slovenia_golovec_ww2_day`** — **Daylight Head-On Conquest (May 8, 1945)**
+   - Crisp May daylight (`viewDist 950`) with balanced ownership (`1` HQ each, `4` neutral strongpoints).
 
-### Launching the WWII Map
+- **Historical *Žica* Fortifications (844 statics total):** Concrete bunkers (`fh_eu_bunker1`, `bunkerbox`), continuous segmented barbed-wire line (`barbedfence2`, `barbedfence3`) with assault gaps, German mine warning signs (`common_minesignal_german`), Czech hedgehogs (`hedgehog`), dragon's teeth (`dragonteeth_1a`), and sandbag parapets (`sandbg_6m`).
+- **Infantry-First May 1945 Force Mix:**
+  - **Team 1 — Yugoslav Partisans / JA (NOVJ):** `RE` kits (Mosin-Nagant M91/30, PPSh-41 drum, DP-28, M38 + satchels, PPS-43 + captured Panzerfaust, NCO) + `m3a1_stuart` (1 light tank), `universalcarrier_bren`, `ba_64m`, `willysmb_us`, `studebaker_us6`, `maxim_mg_sandbag`, `zis3_static`, `3inchmortar`, and `sturmboot39` river boats.
+  - **Team 2 — Axis Ljubljana Rearguard (Wehrmacht / SS-Police):** `GW` kits (Kar98k, MP40, MG42, Tellermine 43, Panzerfaust 60m, NCO) + `hetzer_1945` (1 light tank destroyer), `sdkfz251_d`, `kubelwagen`, `bmw_r75`, `opelblitz_flak38`, `mg42_lafette`, `mg42_bipod`, `pak40_static`, `flakvierling38`, `81mm_mortar_m1` battery at Grad Fužine, and `sturmboot39` river boats.
+- **Custom Flags & Localization:** Per-level Partisan tricolor w/ gold-outlined red star vs clean Wehrmacht Balkenkreuz banner (no swastika), UTF-16LE BOM `.utxt` files with historical May 1945 Slovenian/English names: *Golovec Ridge (Štab NOVJ)*, *Zadvor Žica Bunker Line*, *Zadvor Bridge*, *Papirnica Vevče Strongpoint*, *Grad Fužine (Axis Command & Mortar Battery)*, *Fužine North Bank*.
+- **Gamemodes:** `gpm_cq`, `gpm_coop`, and `sp1` (16 / 32 / 64 players) with compiled unified 1-island binary bot navmeshes.
+
+### Launching the WWII Maps
 
 Forgotten Hope 2 Standalone is installed under `/media/ator/Tera/Bf2/FH2_Standalone` (symlinked to `Battlefield 2/mods/fh2`):
 ```bash
 /media/ator/Tera/Bf2/launch_slovenia_ww2.sh
 ```
-To rebuild and redeploy `slovenia_golovec_ww2`:
+To rebuild and redeploy both May 1945 variants:
 ```bash
 python3 scripts/build_slovenia_golovec_ww2.py
 ```
