@@ -95,31 +95,126 @@ def build_navmesh_obj(
             faces.append((v00, v01, v11))
             faces.append((v00, v11, v10))
 
-    # Add explicit walkable/drivable bridge deck strips across all 3 Ljubljanica bridges
-    for _, bcx, bcz, byaw, by_road, b_half, b_hw in LJUBLJANICA_BRIDGES:
+    # Add explicit walkable/drivable bridge deck strips across all 3 Ljubljanica bridges,
+    # topologically stitched to the nearest unblocked terrain vertices on both banks so
+    # bots can pathfind continuously across the river (single unified navmesh island).
+    def find_nearest_dry_vertex(wx: float, wz: float) -> tuple[int, int, int]:
+        c_est = int(round((wx + 1024.0) / cell_m))
+        r_est = int(round((wz + 1024.0) / cell_m))
+        best = None
+        for dr in range(-6, 7):
+            for dc in range(-6, 7):
+                rr, cc = r_est + dr, c_est + dc
+                if 0 <= rr < ny_g and 0 <= cc < nx_g and v_idx[rr, cc] >= 0:
+                    d2 = (xs[cc] - wx) ** 2 + (ys[rr] - wz) ** 2
+                    if best is None or d2 < best[0]:
+                        best = (d2, int(v_idx[rr, cc]), rr, cc)
+        if best is None:
+            raise RuntimeError(f"No dry navmesh vertex near ({wx:.1f}, {wz:.1f})")
+        return best[1], best[2], best[3]
+
+    for bname, bcx, bcz, byaw, by_road, b_half, b_hw in LJUBLJANICA_BRIDGES:
         rad = math.radians(byaw)
         ux, uz = math.sin(rad), math.cos(rad)
         vx, vz = math.cos(rad), -math.sin(rad)
-        n_seg = 8
-        ring = []
+
+        # Find true dry bank terrain anchor vertices on both sides (-end and +end)
+        # Step outward from b_half until we find distinct dry vertices on each bank
+        def bank_pair(sign: float):
+            for extra in (4.0, 8.0, 12.0, 18.0, 26.0):
+                cx = bcx + sign * (b_half + extra) * ux
+                cz = bcz + sign * (b_half + extra) * uz
+                vl, rl, cl = find_nearest_dry_vertex(cx - b_hw * vx, cz - b_hw * vz)
+                vr, rr, cr = find_nearest_dry_vertex(cx + b_hw * vx, cz + b_hw * vz)
+                if vl != vr:
+                    return vl, vr
+            cx = bcx + sign * (b_half + 12.0) * ux
+            cz = bcz + sign * (b_half + 12.0) * uz
+            vl, _, _ = find_nearest_dry_vertex(cx - b_hw * vx, cz - b_hw * vz)
+            vr, _, _ = find_nearest_dry_vertex(cx + b_hw * vx, cz + b_hw * vz)
+            return vl, vr
+
+        v0_l, v0_r = bank_pair(-1.0)
+        v1_l, v1_r = bank_pair(+1.0)
+
+        # Deck segment endpoints (at +/- b_half), connected to bank anchor vertices
+        n_seg = 6
+        ring = [(v0_l, v0_r)]
         for i in range(n_seg + 1):
             t = -b_half + (2.0 * b_half) * (i / n_seg)
             cx, cz = bcx + t * ux, bcz + t * uz
-            verts.append((cx - b_hw * vx, by_road + 0.15, cz - b_hw * vz))
+            wy = by_road + 0.15
+            verts.append((cx - b_hw * vx, wy, cz - b_hw * vz))
             v_l = len(verts)
-            verts.append((cx + b_hw * vx, by_road + 0.15, cz + b_hw * vz))
+            verts.append((cx + b_hw * vx, wy, cz + b_hw * vz))
             v_r = len(verts)
             ring.append((v_l, v_r))
-        for i in range(n_seg):
+        ring.append((v1_l, v1_r))
+
+        for i in range(len(ring) - 1):
             a0, b0 = ring[i]
             a1, b1 = ring[i + 1]
-            faces.append((a0, a1, b1))
-            faces.append((a0, b1, b0))
+            # u x v = (0, -1, 0), so (a0, b1, a1) and (a0, b0, b1) yield upward (+Y) normals
+            if len({a0, b1, a1}) == 3:
+                faces.append((a0, b1, a1))
+            if len({a0, b0, b1}) == 3:
+                faces.append((a0, b0, b1))
+
+    # Keep only the single largest connected component so BF2Editor outputs 1 clean island
+    parent = {}
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    def _union(a: int, b: int):
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[ra] = rb
+    for a, b, c in faces:
+        parent.setdefault(a, a)
+        parent.setdefault(b, b)
+        parent.setdefault(c, c)
+        _union(a, b)
+        _union(b, c)
+    comp_sizes = {}
+    for k in parent:
+        r = _find(k)
+        comp_sizes[r] = comp_sizes.get(r, 0) + 1
+    main_root = max(comp_sizes, key=comp_sizes.get)
+    kept_faces = [f for f in faces if _find(f[0]) == main_root]
+    used_verts = sorted({idx for f in kept_faces for idx in f})
+    remap = {old: new for new, old in enumerate(used_verts, start=1)}
+    verts = [verts[old - 1] for old in used_verts]
+    faces = [(remap[a], remap[b], remap[c]) for a, b, c in kept_faces]
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    mtl_path = os.path.join(os.path.dirname(out_path), "materials.mtl")
+    with open(mtl_path, "w") as fm:
+        fm.write(
+            "newmtl ground\n"
+            "Ka 0.0000 0.1986 0.0000\n"
+            "Kd 0.0166 0.5922 0.0000\n"
+            "illum 1\n\n"
+            "newmtl ladder\n"
+            "Ka 0.1986 0.1986 0.1986\n"
+            "Kd 0.5922 0.5922 0.5922\n"
+            "illum 1\n\n"
+            "newmtl water\n"
+            "Ka 0.3200 0.3200 0.0000\n"
+            "Kd 0.9400 0.9400 0.1410\n"
+            "illum 1\n\n"
+            "newmtl deepwater\n"
+            "Ka 0.0000 0.0000 0.3200\n"
+            "Kd 0.0000 0.0000 0.9400\n"
+            "illum 1\n"
+        )
+
     with open(out_path, "w") as f:
         f.write("# BF2 GTSData Navmesh OBJ for slovenia_golovec_v2\n")
+        f.write("mtllib materials.mtl\n")
         f.write("g ground\n")
+        f.write("usemtl ground\n")
         for x, y, z in verts:
             f.write(f"v {x:.3f} {y:.3f} {z:.3f}\n")
         for a, b, c in faces:

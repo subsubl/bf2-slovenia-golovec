@@ -138,6 +138,48 @@ pytest -v
 
 ---
 
+## 🤖 Binary Bot Navmesh (`slovenia_golovec_v2` & `slovenia_golovec_ww2`)
+
+Both 1:1 2 km levels ship with **compiled official BF2 Editor binary bot navmeshes** (`.qtr`, `.clb`, `.ahm`) generated from `scripts/export_v2_navmesh_obj.py` -> `NavMesh.exe` -> `BF2Editor.exe +runConFileAndClose "saveQuadNoP4"`:
+
+- **Unified Single-Island Topology:** All 3 Ljubljanica bridge decks (`Fuzine_Castle_Bridge`, `Vevce_Bridge`, `Zadvor_Vevce_South_Bridge`) are vertex-welded to dry bank terrain vertices with upward (`+Y`) normals so bots pathfind continuously across the river.
+- **`AIPathFinding/Infantry.qtr` (`8.27 MB`, `1` unified island, version `3`)** & **`Infantry.clb` (`1.03 MB`, `4,127` clusters)**
+- **`AIPathFinding/Vehicle.qtr` (`4.27 MB`, version `3`)** & **`Vehicle.clb` (`441 KB`)**
+- **`AIPathFinding/AerialHeighMap.ahm` (`32.8 KB`, `128×128 @ 16 m = 2048 m`)**
+- Stock-format `ai/AI.ai` and `GameModes/{gpm_coop,sp1}/{16,32,64}/ai/StrategicAreas.ai` with bridge waypoints.
+
+---
+
+## ⚔️ WWII Edition: Ljubljana 1944 — Yugoslav Partisans vs Axis (`slovenia_golovec_ww2`)
+
+A full historical WWII conversion built for **Forgotten Hope 2 (`fh2`, Refractor 2 engine)** reusing the exact 1:1 GURS LiDAR terrain, 6-layer detailmaps, colormap, roads, and compiled unified binary bot navmesh.
+
+- **Team 1 — Yugoslav Partisans (`NOVJ` / `Partizani`):**
+  - Kits: `RE_Scout` (Mosin-Nagant M91/30 + binocs), `RE_SMGAssault` (PPSh-41 drum), `RE_RifleAssault` (Mosin-Nagant M91/30), `RE_LMG_Limited` (DP-28), `RE_Engineer_satchel` (M38 + satchels), `RE_AntitankAssault_faustnik_Limited` (PPS-43 + captured Panzerfaust), `RE_NCO`.
+  - Vehicles: `t34_85_early`, `m3_halftrack`, `ba_64m`, `willysmb_us`, `studebaker_us6`, `zis3_static`, and `sturmboot39` river boats.
+  - Custom Flag: Yugoslav Partisan Blue/White/Red horizontal tricolor with gold-outlined red star (on 3D flagpoles, scoreboard, and minimap via per-level `custom_client.zip` & `custom_menu_client.zip`).
+- **Team 2 — Axis Forces (`Wehrmacht`):**
+  - Kits: `GW_Scout` (Kar98k + Dienstglas), `GW_SMGAssault_Limited` (MP40), `GW_RifleAssault` (Kar98k), `GW_LMG_MG42_Limited` (MG42), `GW_Engineer` (Kar98k + Tellermine 43), `GW_AntitankAssault60m_Limited` (Panzerfaust 60m), `GW_NCO`.
+  - Vehicles: `pzivh`, `sdkfz251_d`, `kubelwagen`, `bmw_r75`, `opelblitz_flak38`, `pak40_static`, `flakvierling38`, and `sturmboot39` river boats.
+  - Custom Flag: Clean historical Wehrmacht **Balkenkreuz / Iron Cross** banner (no swastika).
+- **WWII Fortifications:** Remapped modern cover to FH2 `sandbg_6m`, `hedgehog` anti-tank hedgehogs, `barbedfence2`, and `dragonteeth_1a` protecting the Ljubljanica bridgeheads and Grad Fužine.
+- **Localization (`localization/english/slovenia_golovec_ww2.utxt`):** UTF-16LE BOM localization with Slovenian/English names:
+  - *Golovec Partisan HQ (Stab NOVJ)*, *Zadvor Village*, *Zadvor Bridge (Most Zadvor)*, *Papirnica Vevce (Paper Mill)*, *Grad Fuzine (Axis Garrison)*, *Fuzine North Bank (Axis HQ)*.
+- **Gamemodes:** `gpm_cq`, `gpm_coop`, and `sp1` (16 / 32 / 64 players) with compiled binary bots.
+
+### Launching the WWII Map
+
+Forgotten Hope 2 Standalone is installed under `/media/ator/Tera/Bf2/FH2_Standalone` (symlinked to `Battlefield 2/mods/fh2`):
+```bash
+/media/ator/Tera/Bf2/launch_slovenia_ww2.sh
+```
+To rebuild and redeploy `slovenia_golovec_ww2`:
+```bash
+python3 scripts/build_slovenia_golovec_ww2.py
+```
+
+---
+
 ## 📄 License & Data Attributions
 
 - **Elevation Data:** Republic of Slovenia, Ministry of Natural Resources and Spatial Planning, Surveying and Mapping Authority of the Republic of Slovenia (GURS / ARSO) — LiDAR DMR & nDMP via [clss.si](https://clss.si/).
