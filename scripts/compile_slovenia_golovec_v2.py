@@ -55,7 +55,7 @@ CONTROL_POINTS = [
     (2, "CP_ZADVOR_SOUTH", 0, 24, 360.0, -520.0),
     (3, "CP_ZADVOR_BRIDGE", 0, 22, 340.0, -140.0),
     (4, "CP_VEVCE_MILL", 0, 22, 110.0, 440.0),
-    (5, "CP_GRAD_FUZINE", 0, 22, -232.0, 515.0),
+    (5, "CP_GRAD_FUZINE", 0, 22, -190.0, 545.0),
     (6, "CP_MEC_BASE", 2, 20, -120.0, 810.0),
 ]
 
@@ -149,6 +149,11 @@ def bootstrap_v2_dir():
 \t\t\t<maptype players="16" type="headon">Head-On Conquest along the Ljubljanica</maptype>
 \t\t\t<maptype players="32" type="headon">Head-On Conquest along the Ljubljanica</maptype>
 \t\t\t<maptype players="64" type="headon">Head-On Conquest along the Ljubljanica</maptype>
+\t\t</mode>
+\t\t<mode type="gpm_coop">
+\t\t\t<maptype players="16" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
+\t\t\t<maptype players="32" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
+\t\t\t<maptype players="64" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
 \t\t</mode>
 \t</modes>
 </map>
@@ -1376,11 +1381,58 @@ def main():
         register_object_lightmap(tmpl, ix, iy, iz, idx)
         infra_count += 1
 
+    # Emit Tactical Cover & Bridgehead Fortifications around Bridges & Control Points
+    cover_props = []
+    # Bridgehead sandbags, concrete barriers & checkpoint booms at both ends of all 3 bridges
+    for _, _, bcx, bcz, byaw, _, b_half in LJUBLJANICA_BRIDGES:
+        rad = math.radians(byaw)
+        ux, uz = math.sin(rad), math.cos(rad)
+        vx, vz = math.cos(rad), -math.sin(rad)
+        for sign in (-1.0, 1.0):
+            d_end = sign * (b_half + 12.0)
+            ex, ez = bcx + d_end * ux, bcz + d_end * uz
+            yaw_face = byaw if sign > 0 else (byaw + 180.0) % 360.0
+            cover_props.append(("concretebarrier", ex + 4.2 * vx, ez + 4.2 * vz, byaw))
+            cover_props.append(("concretebarrier", ex - 4.2 * vx, ez - 4.2 * vz, byaw))
+            cover_props.append(("mi_sandbags_circle_half", ex + 7.0 * vx, ez + 7.0 * vz, yaw_face))
+            cover_props.append(("gate_boom", ex - 6.0 * vx, ez - 6.0 * vz, (byaw + 90.0) % 360.0))
+
+    # Flag & base tactical cover (sandbags, crates, guard towers)
+    for cp_id, cp_name, team, radius, cx, cz in CONTROL_POINTS:
+        cover_props.append(("mi_sandbags_circle_half", cx + 9.0, cz + 7.0, 45.0))
+        cover_props.append(("mi_sandbags_circle_half", cx - 9.0, cz - 7.0, 225.0))
+        cover_props.append(("woodencrate_1m", cx + 5.0, cz - 8.0, 15.0))
+        cover_props.append(("boxesonpallet_01", cx - 5.5, cz + 8.5, 70.0))
+        if cp_id == 1:
+            cover_props.append(("mi_guard_tower_us", cx + 24.0, cz - 14.0, 0.0))
+        elif cp_id == 6:
+            cover_props.append(("mi_guard_tower_mech", cx - 24.0, cz + 14.0, 180.0))
+        elif cp_id == 3:
+            cover_props.append(("mi_guard_tower_us", cx + 18.0, cz + 16.0, 12.0))
+
+    so_lines.append("rem *** Tactical Cover & Bridgehead Fortifications ***")
+    cover_count = 0
+    for tmpl, kx, kz, kyaw in cover_props:
+        ky_ground = sample_height(kx, kz)
+        if ky_ground <= SEA_WATER_LEVEL + 0.35:
+            continue
+        ky = ky_ground + STATIC_PIVOT_Y.get(tmpl, 0.5)
+        so_lines.extend(
+            [
+                f"Object.create {tmpl}",
+                f"Object.absolutePosition {kx:.3f}/{ky:.3f}/{kz:.3f}",
+                f"Object.rotation {kyaw:.1f}/0.0/0.0",
+                "Object.layer 1",
+                "",
+            ]
+        )
+        cover_count += 1
+
     with open(os.path.join(RAW_DIR, "StaticObjects.con"), "w") as f:
         f.write("\n".join(so_lines))
     with open(os.path.join(RAW_DIR, "Lightmaps", "Objects", "LightmapAtlas.tai"), "w") as f:
         f.write("\r\n".join(tai_lines) + "\r\n")
-    print(f"StaticObjects.con: {len(placed_buildings)} buildings, {bridge_obj_count} bridge parts, {infra_count} props, {og_tree_count} trees")
+    print(f"StaticObjects.con: {len(placed_buildings)} buildings, {bridge_obj_count} bridge parts, {infra_count} props, {cover_count} cover, {og_tree_count} trees")
 
     print("=== 7. Generating 3D Spatial Audio & Bird Flocks (AmbientObjects.con) ===")
     ambient_emitters = [
@@ -1511,18 +1563,48 @@ def main():
         "",
     ]
     cp_vehicles = {
-        1: [("tank", "tnk_type98", "ustnk_m1a2", 14.0, 12.0, 0.0), ("apc", "apc_wz551", "usapc_lav25", -14.0, 12.0, 0.0), ("jeep1", "jep_paratrooper", "jeep_faav", 10.0, 20.0, 0.0)],
-        2: [("apc", "apc_wz551", "usapc_lav25", 14.0, 10.0, 0.0), ("jeep", "jep_paratrooper", "jeep_faav", -12.0, 10.0, 0.0)],
-        3: [("apc", "apc_wz551", "usapc_lav25", -14.0, 10.0, 12.0), ("jeep", "jep_paratrooper", "jeep_faav", 12.0, 10.0, 12.0)],
-        4: [("jeep", "jep_paratrooper", "jeep_faav", -12.0, -10.0, 0.0)],
-        5: [("apc", "apc_wz551", "usapc_lav25", 14.0, -10.0, 116.0), ("jeep", "jep_paratrooper", "jeep_faav", -12.0, -10.0, 116.0)],
-        6: [("tank", "tnk_type98", "ustnk_m1a2", -14.0, -12.0, 180.0), ("apc", "apc_wz551", "usapc_lav25", 14.0, -12.0, 180.0), ("jeep1", "jep_paratrooper", "jeep_faav", -10.0, -20.0, 180.0)],
+        1: [
+            ("tank", "tnk_type98", "ustnk_m1a2", 14.0, 12.0, 0.0),
+            ("apc", "apc_wz551", "usapc_lav25", -14.0, 12.0, 0.0),
+            ("jeep1", "jep_paratrooper", "jeep_faav", 10.0, 20.0, 0.0),
+            ("heli", "chthe_z8", "usthe_uh60", -22.0, -18.0, 0.0),
+            ("aa", "igla_djigit", "usaas_stinger", 22.0, -12.0, 0.0),
+        ],
+        2: [
+            ("apc", "apc_wz551", "usapc_lav25", 14.0, 10.0, 0.0),
+            ("jeep", "jep_paratrooper", "jeep_faav", -12.0, 10.0, 0.0),
+            ("hmg", "hmg_m2hb", "hmg_m2hb", 8.0, -12.0, 0.0),
+        ],
+        3: [
+            ("apc", "apc_wz551", "usapc_lav25", -14.0, 10.0, 12.0),
+            ("jeep", "jep_paratrooper", "jeep_faav", 12.0, 10.0, 12.0),
+            ("tow", "hj8", "tow_tow", 0.0, 16.0, 12.0),
+        ],
+        4: [
+            ("jeep", "jep_paratrooper", "jeep_faav", -12.0, -10.0, 0.0),
+            ("hmg", "hmg_m2hb", "hmg_m2hb", 12.0, 10.0, 315.0),
+        ],
+        5: [
+            ("apc", "apc_wz551", "usapc_lav25", 14.0, -10.0, 116.0),
+            ("jeep", "jep_paratrooper", "jeep_faav", -12.0, -10.0, 116.0),
+            ("tow", "hj8", "tow_tow", -8.0, 14.0, 0.0),
+        ],
+        6: [
+            ("tank", "tnk_type98", "ustnk_m1a2", -14.0, -12.0, 180.0),
+            ("apc", "apc_wz551", "usapc_lav25", 14.0, -12.0, 180.0),
+            ("jeep1", "jep_paratrooper", "jeep_faav", -10.0, -20.0, 180.0),
+            ("heli", "chthe_z8", "usthe_uh60", 24.0, 18.0, 180.0),
+            ("aa", "igla_djigit", "usaas_stinger", -22.0, 14.0, 180.0),
+        ],
     }
     for cp_id, cp_name, team, radius, cx, cz in CONTROL_POINTS:
+        assert sample_height(cx, cz) > SEA_WATER_LEVEL + 0.5, f"{cp_name} is underwater!"
         for suf, v1, v2, vdx, vdz, vyaw in cp_vehicles.get(cp_id, []):
             sp_name = f"{cp_name}_{suf}"
             vx, vz = cx + vdx, cz + vdz
-            vy = sample_height(vx, vz) + 1.80
+            vy_ground = sample_height(vx, vz)
+            assert vy_ground > SEA_WATER_LEVEL + 0.35, f"{sp_name} at ({vx},{vz}) is underwater ({vy_ground:.2f}m)!"
+            vy = vy_ground + (0.20 if suf in ("tow", "aa", "hmg") else 1.80)
             gpo_lines.extend(
                 [
                     f"ObjectTemplate.create ObjectSpawner {sp_name}",
@@ -1542,6 +1624,28 @@ def main():
                     "",
                 ]
             )
+    # River patrol boats on the Ljubljanica
+    for b_idx, (cp_id, bx, bz, byaw) in enumerate([(5, -232.0, 515.0, 80.0), (3, 358.0, -72.0, 300.0)], start=1):
+        sp_name = f"Ljubljanica_Boat_{b_idx}"
+        gpo_lines.extend(
+            [
+                f"ObjectTemplate.create ObjectSpawner {sp_name}",
+                f"ObjectTemplate.activeSafe ObjectSpawner {sp_name}",
+                "ObjectTemplate.isNotSaveable 1",
+                "ObjectTemplate.hasMobilePhysics 0",
+                "ObjectTemplate.setObjectTemplate 1 boat_rib",
+                "ObjectTemplate.setObjectTemplate 2 boat_rib",
+                "ObjectTemplate.minSpawnDelay 20",
+                "ObjectTemplate.maxSpawnDelay 40",
+                "",
+                f"Object.create {sp_name}",
+                f"Object.absolutePosition {bx:.3f}/{SEA_WATER_LEVEL + 0.5:.3f}/{bz:.3f}",
+                f"Object.rotation {byaw:.1f}/0.0/0.0",
+                f"Object.setControlPointId {cp_id}",
+                "Object.layer 1",
+                "",
+            ]
+        )
     gpo_lines.extend(["endIf", ""])
     for cp_id, cp_name, team, radius, cx, cz in CONTROL_POINTS:
         cy = sample_height(cx, cz) + 0.15
@@ -1575,7 +1679,9 @@ def main():
         for sp_idx, (sdx, sdz, syaw) in enumerate([(-6.0, -5.0, 0.0), (6.0, 5.0, 180.0)], start=1):
             sp_id = f"SP_{cp_name}_{sp_idx}"
             sx, sz = cx + sdx, cz + sdz
-            sy = sample_height(sx, sz) + 1.25
+            sy_ground = sample_height(sx, sz)
+            assert sy_ground > SEA_WATER_LEVEL + 0.35, f"{sp_id} at ({sx},{sz}) is underwater ({sy_ground:.2f}m)!"
+            sy = sy_ground + 1.25
             gpo_lines.extend(
                 [
                     f"ObjectTemplate.create SpawnPoint {sp_id}",
@@ -1594,11 +1700,104 @@ def main():
     gpo_txt = "\n".join(gpo_lines)
     with open(os.path.join(RAW_DIR, "GameplayObjects.con"), "w") as f:
         f.write(gpo_txt)
-    for root, _, files in os.walk(os.path.join(RAW_DIR, "GameModes")):
-        for fn in files:
-            if fn.lower() == "gameplayobjects.con":
-                with open(os.path.join(root, fn), "w") as f:
+    for gm in ("gpm_cq", "gpm_coop"):
+        for sz_p in ("16", "32", "64"):
+            gm_dir = os.path.join(RAW_DIR, "GameModes", gm, sz_p)
+            os.makedirs(gm_dir, exist_ok=True)
+            for fn in ("GameplayObjects.con", "GamePlayObjects.con"):
+                with open(os.path.join(gm_dir, fn), "w") as f:
                     f.write(gpo_txt)
+
+    # AI StrategicAreas & Singleplayer/Co-Op AI metadata
+    os.makedirs(os.path.join(RAW_DIR, "AI"), exist_ok=True)
+    os.makedirs(os.path.join(RAW_DIR, "AIPathFinding"), exist_ok=True)
+    sa_lines = ["rem *** Slovenia Golovec V2 Strategic Areas ***", ""]
+    neighbors = {
+        "CP_EU_BASE": ["CP_ZADVOR_SOUTH", "CP_GRAD_FUZINE"],
+        "CP_ZADVOR_SOUTH": ["CP_EU_BASE", "CP_ZADVOR_BRIDGE"],
+        "CP_ZADVOR_BRIDGE": ["CP_ZADVOR_SOUTH", "CP_VEVCE_MILL"],
+        "CP_VEVCE_MILL": ["CP_ZADVOR_BRIDGE", "CP_GRAD_FUZINE", "CP_MEC_BASE"],
+        "CP_GRAD_FUZINE": ["CP_EU_BASE", "CP_VEVCE_MILL", "CP_MEC_BASE"],
+        "CP_MEC_BASE": ["CP_GRAD_FUZINE", "CP_VEVCE_MILL"],
+    }
+    for cp_id, cp_name, team, radius, cx, cz in CONTROL_POINTS:
+        sa_lines.extend(
+            [
+                f"aiStrategicArea.create {cp_name} {cx:.1f}/{cz:.1f} {radius + 10:.1f} {team} 1",
+                f"aiStrategicArea.setSide {team}",
+                "aiStrategicArea.setTakeable 1",
+                f"aiStrategicArea.setOrderPosition {cx:.1f}/{cz:.1f}",
+                "",
+            ]
+        )
+    for src_cp, dst_list in neighbors.items():
+        for dst_cp in dst_list:
+            sa_lines.append(f"aiStrategicArea.addNeighbour {src_cp} {dst_cp}")
+    with open(os.path.join(RAW_DIR, "AI", "StrategicAreas.ai"), "w") as f:
+        f.write("\r\n".join(sa_lines) + "\r\n")
+    with open(os.path.join(RAW_DIR, "AIPathFinding", "ai.con"), "w") as f:
+        f.write("rem *** AI Pathfinding Settings ***\r\naiPathfinding.activeMap 1\r\n")
+
+    # Crisp Central European Sky & Atmospheric Fog (removes washed-out 50m haze)
+    sky_txt = "\r\n".join(
+        [
+            "Lightmanager.init",
+            "Lightmanager.skycolor 0.450000/0.620000/0.820000",
+            "Lightmanager.ambientcolor 0.850000/0.870000/0.900000",
+            "Lightmanager.sunColor 1.55/1.45/1.28",
+            "Lightmanager.sunSpecColor 1/1/1",
+            "if v_arg1 == BF2Editor",
+            "LightSettings.TerrainSunColor 1.38/1.26/1.06",
+            "LightSettings.TerrainSkyColor 0.42/0.58/0.82",
+            "LightmapSettings.waterSunIntensity 0.85",
+            "else",
+            "terrain.sunColor 1.38/1.26/1.06",
+            "terrain.GIColor 0.42/0.58/0.82",
+            "terrain.waterSunIntensity 0.85",
+            "endIf",
+            "Lightmanager.staticSunColor 1.00/0.94/0.80",
+            "Lightmanager.staticSpecularColor 0.90/0.90/0.94",
+            "Lightmanager.staticSkyColor 0.42/0.52/0.62",
+            "Lightmanager.singlePointColor 0.30/0.30/0.30",
+            "Lightmanager.sunDirection -0.450000/-0.750000/-0.480000",
+            "Lightmanager.enableSun 1",
+            "Lightmanager.effectSunColor 1.00/1.00/1.00",
+            "Lightmanager.effectShadowColor 0.85/0.88/0.92",
+            "Lightmanager.defaultEffectLightAffectionFactor 1",
+            "Lightmanager.hemilerpbias 0.25",
+            f"hemiMapManager.setBaseHemiMap Levels/{LEVEL_NAME}/groundhemi 0.000000/0.000000/0.000000 2048.000000 500.000000",
+            "Lightmanager.treeAmbientColor 0.50/0.62/0.70",
+            "Lightmanager.treeSunColor 0.94/0.88/0.74",
+            "Lightmanager.treeSkyColor 0.65/0.78/0.92",
+            "",
+            "if v_arg1 == BF2Editor",
+            "else",
+            "run /Common/Sky/SkyDome/skydome.con",
+            "run /Common/Sky/Flare/flaresprite.con",
+            "endIf",
+            "",
+            "Skydome.skyTemplate skydome",
+            "Skydome.cloudTemplate cloudlayer",
+            "Skydome.hasCloudLayer 1",
+            "Skydome.hasCloudLayer2 0",
+            "Skydome.scrolldirection 0.04/0.01",
+            "Skydome.scrolldirection2 0.08/0.06",
+            "Skydome.cloudTexture common\\textures\\cloud\\cloud11",
+            "Skydome.cloudTexture2 common\\textures\\cloud\\Cloud03",
+            "Skydome.skyTexture common\\textures\\sky\\dragonvalley",
+            "Skydome.domeRotation 170",
+            "Skydome.fadeCloudsDistances 600/800",
+            "Skydome.cloudLerpFactors 0.45/0.5",
+            "Skydome.flareTexture common\\textures\\sunflare\\Sunglow_32bit_Star",
+            "Skydome.flareDirection -0.45/0.75/-0.48",
+            "",
+            "Renderer.fogColor 178.00/196.00/214.00",
+            "Renderer.fogStartEndAndBase 180.00/950.00/0.40/1.00",
+            "",
+        ]
+    )
+    with open(os.path.join(RAW_DIR, "Sky.con"), "w") as f:
+        f.write(sky_txt)
 
     cam_y = sample_height(0.0, 0.0) + 55.0
     with open(os.path.join(RAW_DIR, "Init.con"), "r") as f:
@@ -1606,6 +1805,11 @@ def main():
     init_txt = re.sub(
         r"gameLogic\.setBeforeSpawnCamera\s+\S+\s+\S+",
         f"gameLogic.setBeforeSpawnCamera 0/{cam_y:.1f}/0 0/-12/0",
+        init_txt,
+    )
+    init_txt = re.sub(
+        r"GameLogic\.MaximumLevelViewDistance\s+\d+",
+        "GameLogic.MaximumLevelViewDistance 950",
         init_txt,
     )
     with open(os.path.join(RAW_DIR, "Init.con"), "w") as f:
@@ -1620,8 +1824,8 @@ def main():
         zip_path = os.path.join(LEVEL_DIR, archive_name)
         with zipfile.ZipFile(zip_path, "r") as zf_in:
             names = list(zf_in.namelist())
+        existing_lower = {n.lower() for n in names}
         if archive_name == "client.zip":
-            existing_lower = {n.lower() for n in names}
             for iz in range(8):
                 for ix in range(8):
                     for suf in ("_1.dds", "_2.dds"):
@@ -1629,6 +1833,18 @@ def main():
                         if dname.lower() not in existing_lower:
                             names.append(dname)
                             existing_lower.add(dname.lower())
+        else:
+            extra_srv = [
+                "AI/StrategicAreas.ai",
+                "AIPathFinding/ai.con",
+            ]
+            for sz_p in ("16", "32", "64"):
+                extra_srv.append(f"GameModes/gpm_coop/{sz_p}/GamePlayObjects.con")
+                extra_srv.append(f"GameModes/gpm_coop/{sz_p}/GameplayObjects.con")
+            for es in extra_srv:
+                if es.lower() not in existing_lower:
+                    names.append(es)
+                    existing_lower.add(es.lower())
         tmp_zip = zip_path + ".tmp"
         with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf_out:
             for name in names:

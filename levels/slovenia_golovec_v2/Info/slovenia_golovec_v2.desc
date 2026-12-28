@@ -8,5 +8,10 @@
 			<maptype players="32" type="headon">Head-On Conquest along the Ljubljanica</maptype>
 			<maptype players="64" type="headon">Head-On Conquest along the Ljubljanica</maptype>
 		</mode>
+		<mode type="gpm_coop">
+			<maptype players="16" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
+			<maptype players="32" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
+			<maptype players="64" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
+		</mode>
 	</modes>
 </map>
