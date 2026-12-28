@@ -13,5 +13,10 @@
 			<maptype players="32" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
 			<maptype players="64" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
 		</mode>
+		<mode type="sp1">
+			<maptype players="16" type="headon">Singleplayer Conquest along the Ljubljanica</maptype>
+			<maptype players="32" type="headon">Singleplayer Conquest along the Ljubljanica</maptype>
+			<maptype players="64" type="headon">Singleplayer Conquest along the Ljubljanica</maptype>
+		</mode>
 	</modes>
 </map>

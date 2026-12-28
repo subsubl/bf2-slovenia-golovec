@@ -102,7 +102,55 @@ STATIC_PIVOT_Y = {
     "lamppost_highway_01": 2.80,
     "stonefence_10m": 0.50,
     "wirefence_24m": 1.25,
+    "oilscistern_01": 3.50,
+    "fueltank_01": 2.50,
+    "brickwall": 1.20,
+    "rock10m": 0.0,
+    "rock5m": 0.0,
+    "rock2m": 0.0,
+    "dock_straight_10m": 0.0,
+    "dock_ramp": 0.0,
 }
+
+# Authentic Vevce Paper Mill (Papirnica Vevce) industrial halls, clarifier tanks & Grad Fuzine walls
+LANDMARK_HALLS = [
+    ("lrgfactorybuilding", -218.0, 385.0, 0.3),
+    ("lrgstrgbuilding_01", -218.0, 290.0, 0.3),
+    ("lrgfactorybuilding", -218.0, 200.0, 0.3),
+    ("lrgstrgbuilding_02", -144.0, 345.0, 0.4),
+    ("lrgstrgbuilding_03", -146.0, 433.0, 0.6),
+    ("midfactorybuilding", -110.0, 408.0, 0.4),
+    ("lrgstrgbuilding_04", -85.5, 370.0, 0.7),
+    ("oilscistern_01", -323.7, 308.0, 0.0),
+    ("fueltank_01", -322.0, 282.6, 0.0),
+    ("lrgstrgbuilding_02", 141.0, 520.3, 90.9),
+    ("lrgstrgbuilding_04", 131.5, 407.8, 89.2),
+    ("brickwall", -295.0, 610.0, 128.5),
+    ("brickwall", -272.0, 567.0, 39.7),
+]
+
+# Riverbank karst boulders, MHE Fuzine weir rapids & wooden boat launch docks
+# (template, x, y_override_or_None, z, yaw_deg)
+SHORELINE_PROPS = [
+    # Boat 1 Dock (CP_GRAD_FUZINE boat at (-232, 515))
+    ("dock_straight_10m", -219.0, 270.10, 515.0, 90.0),
+    ("dock_ramp", -213.5, 271.20, 515.0, 90.0),
+    # Boat 2 Dock (CP_ZADVOR_BRIDGE boat at (358, -72))
+    ("dock_straight_10m", 355.0, 270.10, -87.0, 32.0),
+    ("dock_ramp", 348.0, 271.10, -92.0, 32.0),
+    # MHE Fuzine Weir Karst Rapids Boulders (half-submerged at y=269.40)
+    ("rock10m", -258.0, 269.40, 535.0, 25.0),
+    ("rock5m", -248.0, 269.40, 538.0, 75.0),
+    ("rock5m", -236.0, 269.40, 546.0, 140.0),
+    ("rock10m", -226.0, 269.40, 558.0, 200.0),
+    ("rock5m", -270.0, 269.40, 545.0, 10.0),
+    ("rock2m", -222.0, 269.40, 566.0, 50.0),
+    # Riverbank boulders along Vevce & Zadvor bends
+    ("rock5m", -60.0, None, 570.0, 30.0),
+    ("rock5m", 55.0, None, 415.0, 110.0),
+    ("rock5m", 250.0, None, 110.0, 65.0),
+    ("rock5m", 460.0, None, -110.0, 150.0),
+]
 
 
 def bootstrap_v2_dir():
@@ -154,6 +202,11 @@ def bootstrap_v2_dir():
 \t\t\t<maptype players="16" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
 \t\t\t<maptype players="32" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
 \t\t\t<maptype players="64" type="headon">Co-Op Conquest along the Ljubljanica</maptype>
+\t\t</mode>
+\t\t<mode type="sp1">
+\t\t\t<maptype players="16" type="headon">Singleplayer Conquest along the Ljubljanica</maptype>
+\t\t\t<maptype players="32" type="headon">Singleplayer Conquest along the Ljubljanica</maptype>
+\t\t\t<maptype players="64" type="headon">Singleplayer Conquest along the Ljubljanica</maptype>
 \t\t</mode>
 \t</modes>
 </map>
@@ -713,6 +766,12 @@ def main():
             for _, _, bcx, bcz, _, _, b_half in LJUBLJANICA_BRIDGES
         ):
             continue
+        if any(
+            (xn - hx) ** 2 + (zn - hz) ** 2 < 24.0**2
+            for ht, hx, hz, _ in LANDMARK_HALLS
+            if ht not in ("brickwall", "oilscistern_01", "fueltank_01")
+        ):
+            continue
         ic = int(np.clip(round((xn + 1024.0) / 2.0), 0, 1024))
         ir = int(np.clip(round((zn + 1024.0) / 2.0), 0, 1024))
         if river_mask_1025[ir, ic] or dist_outside_1025[ir, ic] < 6.0:
@@ -911,37 +970,48 @@ def main():
         f.write(td_bytes)
     print(f"Wrote terraindata.raw ({len(td_bytes)} bytes)")
 
-    print("=== 4. Generating PR-Style Procedural GIS Colormaps & Full 6-Layer Detailmaps ===")
-    cm_full = np.flipud(np.array(Image.open(os.path.join(WORKSPACE_DIR, "ColorMap_preview.png")).convert("RGB")))
-    cm_c0 = 2048 + int(round(V2_DX0 - 1024.0))
-    cm_r0 = 2048 + int(round(V2_DZ0 - 1024.0))
-    cm_crop = cm_full[cm_r0 : cm_r0 + 2048, cm_c0 : cm_c0 + 2048]
-    cm_ortho_su = np.array(
-        Image.fromarray(cm_crop).resize((4096, 4096), Image.Resampling.BICUBIC),
-        dtype=np.uint8,
-    )
+    print("=== 4. Generating PR-Style Procedural GIS Colormaps & Full 512x512 6-Layer Detailmaps ===")
+    dof025_path = os.path.join(WORKSPACE_DIR, "ColorMap_v2_DOF025.png")
+    if os.path.isfile(dof025_path):
+        print("  Using native GURS DOF025 orthophoto (ColorMap_v2_DOF025.png)")
+        cm_ortho_su = np.flipud(np.array(Image.open(dof025_path).convert("RGB"), dtype=np.uint8))
+        cm_crop = np.array(
+            Image.fromarray(cm_ortho_su).resize((2048, 2048), Image.Resampling.LANCZOS),
+            dtype=np.uint8,
+        )
+    else:
+        cm_full = np.flipud(np.array(Image.open(os.path.join(WORKSPACE_DIR, "ColorMap_preview.png")).convert("RGB")))
+        cm_c0 = 2048 + int(round(V2_DX0 - 1024.0))
+        cm_r0 = 2048 + int(round(V2_DZ0 - 1024.0))
+        cm_crop = cm_full[cm_r0 : cm_r0 + 2048, cm_c0 : cm_c0 + 2048]
+        cm_ortho_su = np.array(
+            Image.fromarray(cm_crop).resize((4096, 4096), Image.Resampling.BICUBIC),
+            dtype=np.uint8,
+        )
 
-    # Upsample GIS masks to 2048x2048 (1 m/px) & 4096x4096 (0.5 m/px)
-    ny_2048 = (
+    # Upsample GIS masks to 4096x4096 (0.5 m/px) for 2x sharper 512x512 Detailmaps
+    ny_4k = (
         np.array(
             Image.fromarray((ny[:1024, :1024] * 255.0).astype(np.uint8)).resize(
-                (2048, 2048), Image.Resampling.BILINEAR
+                (4096, 4096), Image.Resampling.BILINEAR
             ),
             dtype=np.float32,
         )
         / 255.0
     )
-    hp_2048 = np.array(
+    hp_4k = np.array(
         Image.fromarray(hp_m[:1024, :1024].astype(np.float32)).resize(
-            (2048, 2048), Image.Resampling.BILINEAR
+            (4096, 4096), Image.Resampling.BILINEAR
         ),
         dtype=np.float32,
     )
-    ndmp_2048 = np.array(
-        Image.fromarray(ndmp_1025[:1024, :1024]).resize((2048, 2048), Image.Resampling.BILINEAR),
+    ndmp_4k = np.array(
+        Image.fromarray(ndmp_1025[:1024, :1024]).resize((4096, 4096), Image.Resampling.BILINEAR),
         dtype=np.float32,
     )
-    dist_out_2048 = distance_transform_edt(~river_mask_2048)
+    meadow_4k = np.kron(meadow_mask_2048, np.ones((2, 2), dtype=bool))
+    riv_4096 = np.kron(river_mask_2048, np.ones((2, 2), dtype=bool))
+    dist_out_4k = distance_transform_edt(~riv_4096) * 0.5  # meters
 
     # Multi-scale procedural ground variation (zero blurry 1 m/px roofs or tree shadows)
     rng = np.random.default_rng(42)
@@ -963,43 +1033,40 @@ def main():
         dtype=np.float32,
     )
 
-    # Full 6-Layer Detail Weights at 2048x2048 (1 m/px):
+    # Full 6-Layer Detail Weights at 4096x4096 (0.5 m/px -> 512x512 per patch):
     # Layer 1 (tx*_1.dds): R = detail_dirt03, G = detail_grass05_light, B = detail_rock06
     # Layer 2 (tx*_2.dds): R = detail_tarmac01, G = detail_cobble6, B = detail_leaf
-    riv_2048 = river_mask_2048
-    paved_2048 = (road_mask_2048 == 2) & ~riv_2048
-    track_2048 = (road_mask_2048 == 1) & ~riv_2048
+    paved_4k = (road_mask_4096 == 2) & ~riv_4096
+    track_4k = (road_mask_4096 == 1) & ~riv_4096
 
     # Courtyard / industrial cobble zones (Grad Fuzine & Vevce Paper Mill)
     yy2, xx2 = np.mgrid[0:2048, 0:2048]
     wx2 = xx2.astype(np.float32) - 1024.0
     wz2 = yy2.astype(np.float32) - 1024.0
-    cobble_zone = (
+    cobble_2k = (
         (((wx2 - (-249.0)) ** 2 + (wz2 - 608.0) ** 2) <= 28.0**2)
         | (((wx2 - 110.0) ** 2 + (wz2 - 490.0) ** 2) <= 55.0**2)
-    ) & ~riv_2048 & ~paved_2048
+        | (((wx2 - (-218.0)) ** 2 + (wz2 - 310.0) ** 2) <= 75.0**2)
+    )
+    cobble_4k = np.kron(cobble_2k, np.ones((2, 2), dtype=bool)) & ~riv_4096 & ~paved_4k
 
-    # 1) Hard masks take priority: paved tarmac -> cobble -> dirt tracks/banks -> rock slopes -> forest leaf -> grass
-    w_tarmac = paved_2048.astype(np.float32)
-    w_cobble = np.where(cobble_zone, 0.85, 0.0).astype(np.float32)
-
-    w_dirt = np.zeros((2048, 2048), dtype=np.float32)
-    w_dirt[track_2048] = 0.85
-    w_dirt[dist_out_2048 <= 3.5] = np.maximum(w_dirt[dist_out_2048 <= 3.5], 0.88)
-    w_dirt[hp_2048 <= SEA_WATER_LEVEL] = 0.95
-    w_dirt[paved_2048] = 0.0
-
-    w_rock = np.clip((0.92 - ny_2048) / 0.14, 0.0, 1.0)
-    w_rock[meadow_mask_2048] *= 0.20
-    w_rock[paved_2048 | track_2048 | cobble_zone] = 0.0
-
-    # Forest leaf litter under nDMP canopy (Zones 2 & 3, >= 4.5 m)
-    w_leaf = np.clip((ndmp_2048 - 35.0) / 70.0, 0.0, 0.90)
-    w_leaf[meadow_mask_2048 | paved_2048 | track_2048 | cobble_zone | riv_2048] = 0.0
-
-    # Normalize 6 weights to sum == 1.0 (255)
-    raw_layers = np.stack([w_tarmac, w_cobble, w_dirt, w_rock, w_leaf], axis=-1)
     # Priority-aware budget: tarmac + cobble + dirt claim first, then rock + leaf, remainder = grass
+    w_tarmac = paved_4k.astype(np.float32)
+    w_cobble = np.where(cobble_4k, 0.85, 0.0).astype(np.float32)
+
+    w_dirt = np.zeros((4096, 4096), dtype=np.float32)
+    w_dirt[track_4k] = 0.85
+    w_dirt[dist_out_4k <= 3.5] = np.maximum(w_dirt[dist_out_4k <= 3.5], 0.88)
+    w_dirt[hp_4k <= SEA_WATER_LEVEL] = 0.95
+    w_dirt[paved_4k] = 0.0
+
+    w_rock = np.clip((0.92 - ny_4k) / 0.14, 0.0, 1.0)
+    w_rock[meadow_4k] *= 0.20
+    w_rock[paved_4k | track_4k | cobble_4k] = 0.0
+
+    w_leaf = np.clip((ndmp_4k - 35.0) / 70.0, 0.0, 0.90)
+    w_leaf[meadow_4k | paved_4k | track_4k | cobble_4k | riv_4096] = 0.0
+
     p1 = np.clip(w_tarmac + w_cobble + w_dirt, 0.0, 1.0)
     rem1 = 1.0 - p1
     p2_sum = w_rock + w_leaf
@@ -1008,7 +1075,6 @@ def main():
     w_leaf *= scale2
     w_grass = np.clip(1.0 - (w_tarmac + w_cobble + w_dirt + w_rock + w_leaf), 0.0, 1.0)
 
-    # Convert to uint8 and enforce exact sum == 255 across all 6 channels
     r2 = np.round(w_tarmac * 255.0).astype(np.int32)
     g2 = np.round(w_cobble * 255.0).astype(np.int32)
     b2 = np.round(w_leaf * 255.0).astype(np.int32)
@@ -1016,32 +1082,30 @@ def main():
     b1 = np.round(w_rock * 255.0).astype(np.int32)
     g1 = (255 - (r2 + g2 + b2 + r1 + b1)).clip(0, 255)
 
-    detail1_2048 = np.stack([r1, g1, b1], axis=-1).astype(np.uint8)
-    detail2_2048 = np.stack([r2, g2, b2], axis=-1).astype(np.uint8)
-    lowdetail_2048 = np.stack([255 - b1.astype(np.uint8), np.zeros((2048, 2048), dtype=np.uint8), b1.astype(np.uint8)], axis=-1)
+    detail1_4096 = np.stack([r1, g1, b1], axis=-1).astype(np.uint8)
+    detail2_4096 = np.stack([r2, g2, b2], axis=-1).astype(np.uint8)
+    b1_2k = b1[::2, ::2].astype(np.uint8)
+    lowdetail_2048 = np.stack([255 - b1_2k, np.zeros((2048, 2048), dtype=np.uint8), b1_2k], axis=-1)
 
     # Synthesize crisp 4096x4096 PR-Style GIS Colormap from the 6 normalized ground weights
-    def up4k(arr2k):
-        return np.array(
-            Image.fromarray((np.clip(arr2k, 0.0, 1.0) * 255.0).astype(np.uint8)).resize((4096, 4096), Image.Resampling.BILINEAR),
-            dtype=np.float32,
-        )[:, :, None] / 255.0
-
-    w_g4, w_d4, w_r4, w_l4, w_c4 = up4k(w_grass), up4k(w_dirt), up4k(w_rock), up4k(w_leaf), up4k(w_cobble)
-    # Meadow grass blends 60% clean Slovenian green + 40% macro field hue so fields keep authentic variation without roof/shadow artifacts
     grass_col = 0.60 * np.array([86.0, 108.0, 62.0]) + 0.40 * cm_macro_4k
     dirt_col = np.array([124.0, 108.0, 82.0])
     rock_col = np.array([116.0, 113.0, 105.0])
     leaf_col = np.array([62.0, 68.0, 44.0])
     cobble_col = np.array([114.0, 113.0, 109.0])
 
-    cmf = w_g4 * grass_col + w_d4 * dirt_col + w_r4 * rock_col + w_l4 * leaf_col + w_c4 * cobble_col
+    cmf = (
+        w_grass[:, :, None] * grass_col
+        + w_dirt[:, :, None] * dirt_col
+        + w_rock[:, :, None] * rock_col
+        + w_leaf[:, :, None] * leaf_col
+        + w_cobble[:, :, None] * cobble_col
+    )
     cmf = cmf * (1.0 + 0.22 * noise_4k)
 
     # Paint crisp 4096px OSM roads & lane markings cleanly on top
-    riv_4096 = np.kron(river_mask_2048, np.ones((2, 2), dtype=bool))
-    pv = (road_mask_4096 == 2) & ~riv_4096
-    tk = (road_mask_4096 == 1) & ~riv_4096
+    pv = paved_4k
+    tk = track_4k
     a_pv = np.clip(gaussian_filter(pv.astype(np.float32), 0.7) * 1.6, 0, 0.98)[:, :, None]
     a_tk = np.clip(gaussian_filter(tk.astype(np.float32), 0.7) * 1.5, 0, 0.80)[:, :, None]
     cmf = cmf * (1 - a_tk) + (np.array([144.0, 122.0, 88.0]) * (1.0 + 0.16 * noise_4k)) * a_tk
@@ -1094,13 +1158,9 @@ def main():
                 f.write(make_dxt1_dds(cm_south_up[r0:r1, c0:c1], flags=0x000A1007, mipmaps=True))
             with open(os.path.join(RAW_DIR, "Lightmaps", f"tx{ix:02d}x{iz:02d}.dds"), "wb") as f:
                 f.write(make_dxt1_dds(lm_4096[r0:r1, c0:c1], flags=0x00021007, mipmaps=True))
-            dr0, dr1 = iz * 256, (iz + 1) * 256
-            dc0, dc1 = ix * 256, (ix + 1) * 256
-            # Per-patch active-layer normalization: only use detail channels compiled into terraindata.raw
-            # for this patch so no pixel can ever sum to < 255 (prevents black patches on 3-layer tiles).
             lids = patch_active_lids.get((iz, ix), {0, 1, 2})
-            d1_tile = detail1_2048[dr0:dr1, dc0:dc1].astype(np.float32)  # [R=dirt(2), G=grass(1), B=rock(0)]
-            d2_tile = detail2_2048[dr0:dr1, dc0:dc1].astype(np.float32)  # [R=tarmac(3), G=cobble(4), B=leaf(5)]
+            d1_tile = detail1_4096[r0:r1, c0:c1].astype(np.float32)  # [R=dirt(2), G=grass(1), B=rock(0)]
+            d2_tile = detail2_4096[r0:r1, c0:c1].astype(np.float32)  # [R=tarmac(3), G=cobble(4), B=leaf(5)]
             if 3 not in lids:
                 d1_tile[:, :, 2] += d2_tile[:, :, 0]  # tarmac -> rock06
                 d2_tile[:, :, 0] = 0.0
@@ -1138,6 +1198,8 @@ def main():
                 f.write(make_dxt1_dds(d1_u8, flags=0x00081007, mipmaps=False))
             with open(os.path.join(RAW_DIR, "Detailmaps", f"tx{ix:02d}x{iz:02d}_2.dds"), "wb") as f:
                 f.write(make_dxt1_dds(d2_u8, flags=0x00081007, mipmaps=False))
+            dr0, dr1 = iz * 256, (iz + 1) * 256
+            dc0, dc1 = ix * 256, (ix + 1) * 256
             with open(os.path.join(RAW_DIR, "LowDetailmaps", f"tx{ix:02d}x{iz:02d}.dds"), "wb") as f:
                 f.write(make_dxt1_dds(lowdetail_2048[dr0:dr1, dc0:dc1], flags=0x000A1007, mipmaps=True))
         print(f"  Generated Colormaps, Lightmaps, Detailmaps & LowDetailmaps row iz={iz}/7")
@@ -1414,6 +1476,33 @@ def main():
             cover_props.append(("mi_guard_tower_mech", cx - 24.0, cz + 14.0, 180.0))
         elif cp_id == 3:
             cover_props.append(("mi_guard_tower_us", cx + 18.0, cz + 16.0, 12.0))
+
+    so_lines.append("rem *** Vevce Paper Mill (Papirnica Vevce) & Grad Fuzine Complex ***")
+    for idx, (ht, hx, hz, hyaw) in enumerate(LANDMARK_HALLS):
+        hy = sample_height(hx, hz) + STATIC_PIVOT_Y.get(ht, 0.0)
+        so_lines.extend(
+            [
+                f"Object.create {ht}",
+                f"Object.absolutePosition {hx:.3f}/{hy:.3f}/{hz:.3f}",
+                f"Object.rotation {hyaw:.1f}/0.0/0.0",
+                "Object.layer 1",
+                "",
+            ]
+        )
+        register_object_lightmap(ht, hx, hy, hz, idx)
+
+    so_lines.append("rem *** Riverbank Karst Boulders, Weir Rapids & Boat Launch Docks ***")
+    for st, sx, sy_ovr, sz, syaw in SHORELINE_PROPS:
+        sy = sy_ovr if sy_ovr is not None else (sample_height(sx, sz) - 0.30)
+        so_lines.extend(
+            [
+                f"Object.create {st}",
+                f"Object.absolutePosition {sx:.3f}/{sy:.3f}/{sz:.3f}",
+                f"Object.rotation {syaw:.1f}/0.0/0.0",
+                "Object.layer 1",
+                "",
+            ]
+        )
 
     so_lines.append("rem *** Tactical Cover & Bridgehead Fortifications ***")
     cover_count = 0
@@ -1705,7 +1794,7 @@ def main():
     gpo_txt = "\n".join(gpo_lines)
     with open(os.path.join(RAW_DIR, "GameplayObjects.con"), "w") as f:
         f.write(gpo_txt)
-    for gm in ("gpm_cq", "gpm_coop"):
+    for gm in ("gpm_cq", "gpm_coop", "sp1"):
         for sz_p in ("16", "32", "64"):
             gm_dir = os.path.join(RAW_DIR, "GameModes", gm, sz_p)
             os.makedirs(gm_dir, exist_ok=True)
@@ -1740,6 +1829,18 @@ def main():
             sa_lines.append(f"aiStrategicArea.addNeighbour {src_cp} {dst_cp}")
     with open(os.path.join(RAW_DIR, "AI", "StrategicAreas.ai"), "w") as f:
         f.write("\r\n".join(sa_lines) + "\r\n")
+    ai_main_txt = "\r\n".join(
+        [
+            "rem *** Slovenia Golovec V2 AI Configuration ***",
+            "ai.use 1",
+            "ai.maxBotsIncludeHumans 0",
+            "ai.botSkill 0.65",
+            "run StrategicAreas.ai",
+            "",
+        ]
+    )
+    with open(os.path.join(RAW_DIR, "AI", "ai.ai"), "w") as f:
+        f.write(ai_main_txt)
     with open(os.path.join(RAW_DIR, "AIPathFinding", "ai.con"), "w") as f:
         f.write("rem *** AI Pathfinding Settings ***\r\naiPathfinding.activeMap 1\r\n")
 
@@ -1841,11 +1942,13 @@ def main():
         else:
             extra_srv = [
                 "AI/StrategicAreas.ai",
+                "AI/ai.ai",
                 "AIPathFinding/ai.con",
             ]
-            for sz_p in ("16", "32", "64"):
-                extra_srv.append(f"GameModes/gpm_coop/{sz_p}/GamePlayObjects.con")
-                extra_srv.append(f"GameModes/gpm_coop/{sz_p}/GameplayObjects.con")
+            for gm_ex in ("gpm_coop", "sp1"):
+                for sz_p in ("16", "32", "64"):
+                    extra_srv.append(f"GameModes/{gm_ex}/{sz_p}/GamePlayObjects.con")
+                    extra_srv.append(f"GameModes/{gm_ex}/{sz_p}/GameplayObjects.con")
             for es in extra_srv:
                 if es.lower() not in existing_lower:
                     names.append(es)
