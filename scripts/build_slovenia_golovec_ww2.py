@@ -267,11 +267,14 @@ def build_predawn_sky_con(level_id: str) -> bytes:
 
 def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
     """
-    Upgrade base V2 StaticObjects.con with authentic SE Ljubljana WWII 'Zica' fortifications:
-      - Concrete bunkers (`fh_eu_bunker1`, `bunkerbox`) at Zadvor, Zadvor Bridge, Vevce Mill, Grad Fuzine
-      - Continuous segmented barbed-wire ring (`barbedfence2`, `barbedfence3`) w/ breach gaps
-      - German mine warning signs (`common_minesignal_german`) along the outer wire belt
-      - Anti-tank hedgehogs (`hedgehog`), dragon's teeth (`dragonteeth_1a`), sandbags (`sandbg_6m`)
+    Upgrade base V2 StaticObjects.con with:
+      1. Grounded FH2 sandbags (`sandbg_6m` re-seated to terrain height, fixing +0.48m float)
+         and anti-tank hedgehogs (`hedgehog`).
+      2. Authentic Grad Fuzine Renaissance castle complex (`chateaux`, `crete_castle_tower1`,
+         `crete_castle_tower2`, `crete_castle_10m_gate`, `crete_castle_10m` curtain walls),
+         replacing modern village houses, flat powerstation box, and oversized steel dam trusses.
+      3. Low stone river weir crest & grounded riverbed `rock2m` boulder.
+      4. SE Ljubljana 'Zica' fortifications (bunkers, barbed wire, mine signs, AT cover).
     """
     static_remap = {
         "mi_sandbags_circle_half": "sandbg_6m",
@@ -280,32 +283,105 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
     for old_t, new_t in static_remap.items():
         assert new_t.lower() in templates, f"Missing FH2 static remap target: {new_t}"
 
-    ww2_so = v2_so
-    for old_t, new_t in static_remap.items():
-        ww2_so = re.sub(rf"(Object\.create\s+){old_t}\b", rf"\g<1>{new_t}", ww2_so)
+    # Remove oversized dam trusses & modern placeholder buildings on the Grad Fuzine castle footprint
+    remove_targets = [
+        ("dam_ironbridge_part2", -264.0, 542.0),
+        ("dam_ironbridge_part2", -230.0, 554.0),
+        ("chpowerstation",       -284.0, 564.0),
+        ("ch_house_modern_02",   -272.2, 568.3),
+        ("ch_house_modern_02",   -293.4, 607.1),
+        ("ch_house_modern_02_v2", -312.4, 557.9),
+        ("brickwall",            -272.0, 567.0),
+        ("brickwall",            -295.0, 610.0),
+    ]
+
+    # Parse and rewrite object blocks cleanly so remapped sandbags & rocks get exact grounded Y
+    block_re = re.compile(
+        r"Object\.create\s+(\S+)\s*\r?\n"
+        r"Object\.absolutePosition\s+([-\d.]+)/([-\d.]+)/([-\d.]+)\s*\r?\n"
+        r"Object\.rotation\s+([-\d.]+)/([-\d.]+)/([-\d.]+)\s*\r?\n"
+        r"(?:Object\.layer\s+\S+\s*\r?\n?)?",
+    )
+
+    removed_count = 0
+    regrounded_sandbags = 0
+    regrounded_rocks = 0
+
+    def _rewrite_block(m: re.Match) -> str:
+        nonlocal removed_count, regrounded_sandbags, regrounded_rocks
+        tpl, xs, ys, zs, r0, r1, r2 = m.groups()
+        ox, oy, oz = float(xs), float(ys), float(zs)
+        tl = tpl.lower()
+
+        for rt, rx, rz in remove_targets:
+            if tl == rt and math.hypot(ox - rx, oz - rz) < 6.0:
+                removed_count += 1
+                return ""
+
+        new_tpl = static_remap.get(tl, tpl)
+        new_y = oy
+        if tl == "mi_sandbags_circle_half":
+            # FH2 sandbg_6m pivot is at -0.02m (not -0.50m like vanilla mi_sandbags_circle_half)
+            new_y = sample_h(ox, oz)
+            regrounded_sandbags += 1
+        elif tl == "rock2m":
+            ty = sample_h(ox, oz)
+            if oy - 0.85 > ty + 0.25:
+                new_y = ty + 0.65
+                regrounded_rocks += 1
+
+        return (
+            f"Object.create {new_tpl}\r\n"
+            f"Object.absolutePosition {ox:.3f}/{new_y:.3f}/{oz:.3f}\r\n"
+            f"Object.rotation {r0}/{r1}/{r2}\r\n"
+            f"Object.layer 1\r\n"
+        )
+
+    ww2_so = block_re.sub(_rewrite_block, v2_so)
+    print(f"   Castle cleanup: removed={removed_count}, regrounded sandbags={regrounded_sandbags}, rocks={regrounded_rocks}")
 
     placements = []
 
-    # 1. Concrete bunkers along the historical Zica / Sv. Urh / Bridgehead / Grad Fuzine line
-    bunkers = [
-        ("fh_eu_bunker1",  320.0, -560.0, 175.0),  # Zadvor outer line W (facing Golovec)
-        ("bunkerbox",      398.0, -548.0, 165.0),  # Zadvor outer line E (facing Orle/Golovec)
-        ("bunkerbox",      316.0, -162.0, 160.0),  # Zadvor Bridge south bank guard bunker
-        ("bunkerbox",       78.0,  426.0, 195.0),  # Papirnica Vevce courtyard strongpoint
-        ("fh_eu_bunker1", -158.0,  526.0, 185.0),  # Grad Fuzine command bunker overlooking river bend
-        ("bunkerbox",     -218.0,  522.0, 140.0),  # Grad Fuzine western flank bunker
-    ]
-    placements.extend(bunkers)
+    # 0. Authentic Grad Fuzine Renaissance Castle complex on NW bank facing Fuzine_Castle_Bridge
+    castle_templates = ("chateaux", "crete_castle_tower1", "crete_castle_tower2", "crete_castle_10m_gate", "crete_castle_10m")
+    for ct in castle_templates:
+        assert ct in templates, f"Missing FH2 castle template: {ct}"
 
-    # 2. Segmented Zica barbed-wire perimeter arc (Golovec/Zadvor -> river bend -> Grad Fuzine flank)
-    #    with intentional assault gaps near roads & trails so infantry/bots breach smoothly.
+    def add_placed(tpl: str, px: float, py: float, pz: float, pyaw: float):
+        placements.append((tpl, px, py, pz, pyaw))
+
+    # Main castle palace facing ESE toward the bridge (sin(116), cos(116) = (+0.899, -0.438))
+    add_placed("chateaux",              -290.0, sample_h(-290.0, 594.0) + 1.40, 594.0, 116.0)
+    # Gatehouse wall perpendicular to bridge (X normal points (+0.899, -0.438) at yaw=26 deg)
+    add_placed("crete_castle_10m_gate", -262.0, sample_h(-262.0, 588.0) - 0.35, 588.0,  26.0)
+    # Flanking curtain walls & corner towers parallel to river edge (yaw=26 deg, Z-axis = (0.438, 0.899))
+    add_placed("crete_castle_10m",      -266.4, sample_h(-266.4, 579.0) - 0.35, 579.0,  26.0)
+    add_placed("crete_castle_10m",      -257.6, sample_h(-257.6, 597.0) - 0.35, 597.0,  26.0)
+    add_placed("crete_castle_tower1",   -269.0, sample_h(-269.0, 573.0) + 0.35, 573.0,  26.0)
+    add_placed("crete_castle_tower2",   -255.0, sample_h(-255.0, 603.0) + 0.35, 603.0,  26.0)
+    # Low stone weir crest across the river channel (top ~1.3m above 269.50m water surface, unobstructed view!)
+    add_placed("crete_castle_10m",      -258.0, 263.80, 544.0, 69.6)
+    add_placed("crete_castle_10m",      -248.5, 263.80, 547.5, 69.6)
+    add_placed("crete_castle_10m",      -239.0, 263.80, 551.0, 69.6)
+
+    # 1. Concrete bunkers along the historical Zica / Sv. Urh / Bridgehead / Grad Fuzine line
+    for tpl, px, pz, pyaw in [
+        ("fh_eu_bunker1",  320.0, -560.0, 175.0),
+        ("bunkerbox",      398.0, -548.0, 165.0),
+        ("bunkerbox",      316.0, -162.0, 160.0),
+        ("bunkerbox",       78.0,  426.0, 195.0),
+        ("fh_eu_bunker1", -158.0,  526.0, 185.0),
+        ("bunkerbox",     -218.0,  522.0, 140.0),
+    ]:
+        py = sample_h(px, pz)
+        if py >= SEA_WATER_LEVEL + 0.35:
+            add_placed(tpl, px, py, pz, pyaw)
+
+    # 2. Segmented Zica barbed-wire perimeter arc with intentional assault gaps
     wire_arcs = [
-        # Western arc below Grad Fuzine / south of river bend
         [(-340.0, 440.0), (-290.0, 465.0), (-245.0, 488.0), (-145.0, 495.0), (-85.0, 470.0)],
-        # Central Zadvor / Golovec slope belt (leaving road gap around x=340..375)
         [(180.0, -595.0), (225.0, -590.0), (275.0, -582.0), (315.0, -578.0)],
         [(392.0, -570.0), (445.0, -558.0), (495.0, -542.0), (545.0, -520.0)],
-        # Mid-line flanking wire east/west of Zadvor Bridge
         [(260.0, -180.0), (295.0, -172.0)],
         [(395.0, -155.0), (435.0, -148.0)],
     ]
@@ -319,20 +395,23 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
             yaw = math.degrees(math.atan2(dx, dz))
             steps = max(2, int(round(dist / 14.0)))
             for s in range(steps):
-                # Leave a clean gap every 5th segment for flanking/bot assaults
                 if wire_idx % 6 == 4:
                     wire_idx += 1
                     continue
                 t = (s + 0.5) / steps
                 wx, wz = x0 + dx * t, z0 + dz * t
-                tpl = "barbedfence2" if (wire_idx % 2 == 0) else "barbedfence3"
-                placements.append((tpl, wx, wz, yaw))
-                if wire_idx % 5 == 0:
-                    placements.append(("common_minesignal_german", wx + 1.5, wz - 4.0, yaw))
+                wy = sample_h(wx, wz)
+                if wy >= SEA_WATER_LEVEL + 0.35:
+                    tpl = "barbedfence2" if (wire_idx % 2 == 0) else "barbedfence3"
+                    add_placed(tpl, wx, wy, wz, yaw)
+                    if wire_idx % 5 == 0:
+                        my = sample_h(wx + 1.5, wz - 4.0)
+                        if my >= SEA_WATER_LEVEL + 0.35:
+                            add_placed("common_minesignal_german", wx + 1.5, my, wz - 4.0, yaw)
                 wire_idx += 1
 
-    # 3. Anti-tank hedgehogs, dragon's teeth & sandbags flanking bridge approaches (never blocking center lane)
-    placements.extend([
+    # 3. Anti-tank hedgehogs, dragon's teeth & sandbags flanking bridge approaches
+    for tpl, px, pz, pyaw in [
         ("hedgehog",       -242.0,  562.0, 116.0),
         ("hedgehog",       -222.0,  560.0, 116.0),
         ("hedgehog",       -106.0,  568.0,   6.8),
@@ -346,14 +425,16 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
         ("sandbg_6m",       118.0,  438.0, -45.0),
         ("sandbg_6m",      -172.0,  532.0, 185.0),
         ("sandbg_6m",      -204.0,  532.0, 165.0),
-    ])
-
-    lines = ["\r\nrem *** May 1945 SE Ljubljana Zica Line, Bunkers & Bridgehead Defenses ***"]
-    added = 0
-    for tpl, px, pz, pyaw in placements:
-        assert tpl.lower() in templates, f"Missing FH2 static fortification template: {tpl}"
+    ]:
         py = sample_h(px, pz)
-        if py < SEA_WATER_LEVEL + 0.35 or abs(px) > 945.0 or abs(pz) > 945.0:
+        if py >= SEA_WATER_LEVEL + 0.35:
+            add_placed(tpl, px, py, pz, pyaw)
+
+    lines = ["\r\nrem *** Grad Fuzine Renaissance Castle & May 1945 Zica Fortifications ***"]
+    added = 0
+    for tpl, px, py, pz, pyaw in placements:
+        assert tpl.lower() in templates, f"Missing FH2 static fortification template: {tpl}"
+        if abs(px) > 945.0 or abs(pz) > 945.0:
             continue
         lines.append(f"Object.create {tpl}")
         lines.append(f"Object.absolutePosition {px:.3f}/{py:.3f}/{pz:.3f}")
@@ -361,7 +442,7 @@ def build_ww2_static_objects(v2_so: str, sample_h, templates: set[str]) -> str:
         lines.append("Object.layer 1")
         added += 1
 
-    print(f"   Added {added} dry May 1945 Zica fortifications (bunkers, barbed wire, mine signs, AT cover)")
+    print(f"   Added {added} castle, stone weir, and May 1945 Zica fortification objects")
     return ww2_so.rstrip() + "\r\n" + "\r\n".join(lines) + "\r\n"
 
 

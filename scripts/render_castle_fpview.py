@@ -75,6 +75,10 @@ def load_colormap_mosaic(cli_zip: str) -> np.ndarray:
 
 def material_color(tpl: str) -> tuple[int, int, int]:
     tl = tpl.lower()
+    if "chateaux" in tl:
+        return (218, 206, 178)
+    if "crete_castle" in tl:
+        return (188, 172, 144)
     if "bunker" in tl:
         return (148, 146, 138)
     if "stonebridge" in tl:

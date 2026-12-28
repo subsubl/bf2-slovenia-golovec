@@ -138,10 +138,21 @@ def test_ww2_gameplay_statics_pickups_and_sky(level_id: str, expect_teams: dict,
                 txt = z.read(name).decode("latin1", errors="ignore")
                 assert "slovenia_golovec_v2" not in txt.lower(), f"{level_id}/{name} still references slovenia_golovec_v2"
 
-    # Verify Zica fortifications present
+    # Verify Zica fortifications and authentic Grad Fuzine castle complex (no oversized dam truss)
     statics = set(re.findall(r"Object\.create\s+(\S+)", so_t))
-    for req in ("fh_eu_bunker1", "bunkerbox", "barbedfence2", "barbedfence3", "common_minesignal_german", "hedgehog", "dragonteeth_1a", "sandbg_6m"):
-        assert req in statics, f"{level_id} missing Zica fortification `{req}`"
+    for req in (
+        "fh_eu_bunker1", "bunkerbox", "barbedfence2", "barbedfence3",
+        "common_minesignal_german", "hedgehog", "dragonteeth_1a", "sandbg_6m",
+        "chateaux", "crete_castle_tower1", "crete_castle_tower2", "crete_castle_10m_gate",
+    ):
+        assert req in statics, f"{level_id} missing `{req}`"
+    assert "dam_ironbridge_part2" not in statics, f"{level_id} still contains oversized dam_ironbridge_part2"
+
+    # Verify all sandbg_6m sandbags are grounded flush (|y - terr_y| <= 0.35m)
+    for m in re.finditer(r"Object\.create\s+sandbg_6m\s*\nObject\.absolutePosition\s+([-\d.]+)/([-\d.]+)/([-\d.]+)", so_t):
+        sx, sy, sz = float(m.group(1)), float(m.group(2)), float(m.group(3))
+        th = _sample_height(hp, sx, sz)
+        assert abs(sy - th) <= 0.35, f"{level_id} floating sandbg_6m at ({sx},{sz}): objY={sy:.2f}, terrY={th:.2f}"
 
     # Verify pickup crates and loaders
     spawners = set(re.findall(r"ObjectTemplate\.setObjectTemplate\s+\d\s+(\S+)", gpo_t))

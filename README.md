@@ -31,6 +31,10 @@ Designed for **maximum immersion and authentic physics** while remaining **100% 
 | :---: | :---: |
 | ![May 1945 Zica Fortifications and Navmesh Overview](docs/screenshots/ww2_zica_navmesh_overview.png) | ![Custom Partisan and Wehrmacht Balkenkreuz Flags](docs/screenshots/ww2_faction_flags.png) |
 
+| Grad Fužine Castle FPView — Bridge Approach (+1.75 m) | Grad Fužine Castle FPView — Courtyard Looking Back |
+| :---: | :---: |
+| ![Grad Fuzine Castle FPView Approach](docs/screenshots/fp_castle_approach.png) | ![Grad Fuzine Castle FPView Courtyard](docs/screenshots/fp_castle_courtyard.png) |
+
 ---
 
 ## 🗺️ Map Overview
